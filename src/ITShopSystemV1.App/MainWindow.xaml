@@ -36,9 +36,10 @@
                                Margin="0,4,0,0" />
                 </StackPanel>
 
-                <Separator DockPanel.Dock="Top"
-                           Background="{StaticResource AppBorderBrush}"
-                           Margin="16,0,16,12" />
+                <Border DockPanel.Dock="Top"
+                        Height="1"
+                        Background="{StaticResource AppBorderBrush}"
+                        Margin="16,0,16,12" />
 
                 <!-- Footer Version Info -->
                 <Border DockPanel.Dock="Bottom"
@@ -63,21 +64,40 @@
                     <ItemsControl ItemsSource="{Binding NavigationItems}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Button Style="{StaticResource NavigationItemButtonStyle}"
-                                        Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                        CommandParameter="{Binding RouteKey}">
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding Title}"
-                                                   FontSize="14"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Text="{Binding Subtitle}"
-                                                   FontSize="11"
-                                                   Foreground="{StaticResource TextSecondaryBrush}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Margin="0,2,0,0"
-                                                   Visibility="{Binding Subtitle, Converter={StaticResource NullToVisibilityConverter}}" />
-                                    </StackPanel>
-                                </Button>
+                                <Grid Margin="0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Button Grid.Column="0"
+                                            Style="{StaticResource NavigationItemButtonStyle}"
+                                            Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding RouteKey}">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontSize="14"
+                                                       FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Subtitle}"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Margin="0,2,0,0"
+                                                       Visibility="{Binding Subtitle, Converter={StaticResource NullToVisibilityConverter}}" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button Grid.Column="1"
+                                            Content="Win"
+                                            ToolTip="Open in standalone window"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Padding="8,4"
+                                            Margin="6,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Visibility="{Binding SupportsStandaloneWindow, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            Command="{Binding DataContext.OpenModuleWindowCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding RouteKey}" />
+                                </Grid>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>

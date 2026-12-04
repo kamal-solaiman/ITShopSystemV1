@@ -1,6 +1,8 @@
 using ITShopSystemV1.Core.Common;
 using ITShopSystemV1.Core.Interfaces;
 using ITShopSystemV1.Core.Models;
+using ITShopSystemV1.Modules.Drivers.Interfaces;
+using ITShopSystemV1.Modules.Drivers.Services;
 using ITShopSystemV1.Modules.Drivers.ViewModels;
 using ITShopSystemV1.Modules.Drivers.Views;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,12 +25,16 @@ public sealed class DriversModule : IApplicationModule
         DisplayOrder = 10,
         SupportsStandaloneWindow = true,
         IsEnabled = true,
-        Version = "1.0.0-phase1"
+        Version = "1.0.0-phase2"
     };
 
     public void RegisterServices(IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+
+        services.AddSingleton<IFolderPickerService, WpfFolderPickerService>();
+        services.AddSingleton<IFolderLauncherService, WindowsFolderLauncherService>();
+        services.AddSingleton<IDriverPreviewDataProvider, DriverPreviewDataProvider>();
 
         services.AddTransient<DriversWorkspaceViewModel>();
         services.AddTransient<DriversWorkspaceView>();
