@@ -16,6 +16,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ITShopSystemV1.App", "src\I
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ITShopSystemV1.Core.Tests", "tests\ITShopSystemV1.Core.Tests\ITShopSystemV1.Core.Tests.csproj", "{C1000000-0000-0000-0000-000000000001}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ITShopSystemV1.Drivers.Tests", "tests\ITShopSystemV1.Drivers.Tests\ITShopSystemV1.Drivers.Tests.csproj", "{C1000000-0000-0000-0000-000000000002}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -42,6 +44,10 @@ Global
 		{C1000000-0000-0000-0000-000000000001}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{C1000000-0000-0000-0000-000000000001}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{C1000000-0000-0000-0000-000000000001}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C1000000-0000-0000-0000-000000000002}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C1000000-0000-0000-0000-000000000002}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C1000000-0000-0000-0000-000000000002}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C1000000-0000-0000-0000-000000000002}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -52,5 +58,6 @@ Global
 		{B1000000-0000-0000-0000-000000000003} = {A1000000-0000-0000-0000-000000000001}
 		{B1000000-0000-0000-0000-000000000004} = {A1000000-0000-0000-0000-000000000001}
 		{C1000000-0000-0000-0000-000000000001} = {A1000000-0000-0000-0000-000000000002}
+		{C1000000-0000-0000-0000-000000000002} = {A1000000-0000-0000-0000-000000000002}
 	EndGlobalSection
 EndGlobal

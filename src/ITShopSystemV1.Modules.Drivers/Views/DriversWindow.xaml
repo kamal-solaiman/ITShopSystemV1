@@ -3,12 +3,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:ITShopSystemV1.Modules.Drivers.Views"
         Title="ITShopSystemV1 — Drivers Management"
-        Height="720"
-        Width="1120"
-        MinHeight="560"
-        MinWidth="860"
+        Height="860"
+        Width="1320"
+        MinHeight="640"
+        MinWidth="960"
         WindowStartupLocation="CenterScreen"
-        Background="#0F172A">
+        Background="#0B1120">
     <Grid>
         <views:DriversWorkspaceView DataContext="{Binding}" />
     </Grid>

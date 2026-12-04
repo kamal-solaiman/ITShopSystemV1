@@ -36,12 +36,12 @@ public partial class App : Application
             _serviceProvider = services.BuildServiceProvider();
             AppBootstrapper.InitializeNavigation(_serviceProvider);
 
+            var navigationService = _serviceProvider.GetRequiredService<INavigationService>();
+            await navigationService.NavigateToAsync(AppConstants.HomeRouteKey);
+
             var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
             MainWindow = mainWindow;
             mainWindow.Show();
-
-            var navigationService = _serviceProvider.GetRequiredService<INavigationService>();
-            await navigationService.NavigateToAsync(AppConstants.HomeRouteKey);
         }
         catch (Exception ex)
         {

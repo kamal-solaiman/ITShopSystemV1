@@ -8,8 +8,11 @@
 - [x] Add `ITShopSystemV1.Core.Tests` unit tests for MVVM, Navigation, and Module extensibility.
 - [ ] **Pending Environment Verification:** Run `dotnet restore`, `dotnet build`, `dotnet test`, and launch `ITShopSystemV1.App` on a Windows environment with `.NET 10 SDK` installed.
 
-## Phase 2 — Drivers UI
-- Build full `DriversWorkspaceView` & `DriversWorkspaceViewModel` (Windows detection list, manual path selection, scan controls, progress bar, statistics, filterable/searchable `DataGrid`, extraction controls, destination picker, live logs panel).
+## Phase 2 — Drivers UI (Implemented — Pending Windows Build/UI Verification)
+- [x] Implement full `DriversWorkspaceView` & `DriversWorkspaceViewModel` inside `ITShopSystemV1.Modules.Drivers` (Windows Selection A, Scan Controls B, Driver Statistics C, Search & Filters D, 10-column Drivers DataGrid + Details Drawer E, Extraction Controls F, Activity Log G).
+- [x] Organize module cleanly across `Views/`, `ViewModels/`, `Models/`, `Commands/`, `Converters/`, `Interfaces/`, `Services/`, and `Resources/`.
+- [x] Add `ITShopSystemV1.Drivers.Tests` covering preview filtering, search, row selection, details toggle, and manual Windows folder browsing.
+- [ ] **Pending Environment Verification:** Run `dotnet build`, `dotnet test`, and visually verify `DriversWorkspaceView` / `DriversWindow` on Windows with `.NET 10 SDK`.
 
 ## Phase 3 — Windows Detection
 - Storage disk/partition enumeration (GPT/MBR, HDD/SSD/NVMe/USB, volumes without drive letters).
