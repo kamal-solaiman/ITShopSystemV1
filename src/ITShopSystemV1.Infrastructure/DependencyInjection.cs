@@ -1,0 +1,37 @@
+using ITShopSystemV1.Core.Interfaces;
+using ITShopSystemV1.Infrastructure.FileSystem;
+using ITShopSystemV1.Infrastructure.Logging;
+using ITShopSystemV1.Infrastructure.Services;
+using ITShopSystemV1.Infrastructure.Windows;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Serilog;
+
+namespace ITShopSystemV1.Infrastructure;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddInfrastructureServices(
+        this IServiceCollection services,
+        Serilog.ILogger serilogLogger,
+        string logDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(serilogLogger);
+
+        services.AddSingleton(serilogLogger);
+        services.AddSingleton<IAppLogger, SerilogAppLogger>();
+
+        services.AddLogging(builder =>
+        {
+            builder.ClearProviders();
+            builder.AddSerilog(serilogLogger, dispose: false);
+        });
+
+        services.AddSingleton<IFileSystemService, FileSystemService>();
+        services.AddSingleton<IEnvironmentInfoService>(_ => new EnvironmentInfoService(logDirectory));
+        services.AddSingleton<IModuleCatalog, ModuleCatalog>();
+
+        return services;
+    }
+}
