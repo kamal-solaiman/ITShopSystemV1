@@ -446,4 +446,50 @@ public sealed class DriverScanningServiceTests : IDisposable
 
         Assert.True(result.WasCancelled);
     }
+
+    [Fact]
+    public async Task ScanDriversAsync_PartialOfflineSystemHive_CorrelatesRemainingOemInfsByHeaderWithoutDuplication()
+    {
+        var winDir = CreateWindowsLayout("PartialHiveWin");
+        WritePackage(
+            winDir,
+            "netwtw08.inf_amd64_beef0001",
+            "netwtw08.inf",
+            """
+            [Version]
+            Class=Net
+            ClassGuid={4d36e972-e325-11ce-bfc1-08002be10318}
+            Provider="Intel"
+            DriverVer=05/01/2024,23.50.0.6
+            CatalogFile=netwtw08.cat
+            """);
+
+        var secondInfContent = """
+            [Version]
+            Class=Display
+            ClassGuid={4d36e968-e325-11ce-bfc1-08002be10318}
+            Provider="NVIDIA"
+            DriverVer=08/14/2024,32.0.15.6094
+            CatalogFile=nv_disp.cat
+            """;
+
+        WritePackage(winDir, "nv_dispwi.inf_amd64_abcd1234", "nv_dispwi.inf", secondInfContent);
+        File.WriteAllText(Path.Combine(winDir, "INF", "oem23.inf"), secondInfContent);
+
+        var offlineReg = new StubOfflineRegistryReader(new OfflineDriverDatabaseResult
+        {
+            HiveParsed = true,
+            PublishedInfToPackageFolder = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["oem22.inf"] = "netwtw08.inf_amd64_beef0001"
+            }
+        });
+
+        var service = CreateService(offlineReader: offlineReg);
+        var result = await service.ScanDriversAsync(BuildTarget(winDir, isCurrent: false));
+
+        Assert.Equal(2, result.Packages.Count);
+        Assert.Contains(result.Packages, p => p.InfName == "oem22.inf" && p.PackageSource == "DriverStore");
+        Assert.Contains(result.Packages, p => p.InfName == "oem23.inf" && p.OriginalInfName == "nv_dispwi.inf" && p.PackageSource == "DriverStore");
+    }
 }
