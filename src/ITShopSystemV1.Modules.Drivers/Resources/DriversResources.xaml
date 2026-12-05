@@ -7,6 +7,8 @@
     <conv:DriversBoolToVisibilityConverter x:Key="DriversInverseBoolToVis" Invert="True" />
     <conv:DriversNullToVisibilityConverter x:Key="DriversNullToVis" />
     <conv:DriversNullToVisibilityConverter x:Key="DriversInverseNullToVis" Invert="True" />
+    <conv:DriversIntZeroToVisibilityConverter x:Key="DriversIntZeroToVis" />
+    <conv:DriversIntZeroToVisibilityConverter x:Key="DriversIntNonZeroToVis" Invert="True" />
     <conv:EnumEqualsToBoolConverter x:Key="EnumEqualsToBool" />
     <conv:DriverStatusToBrushConverter x:Key="DriverStatusToBrush" />
     <conv:ActivityLevelToBrushConverter x:Key="ActivityLevelToBrush" />
@@ -54,7 +56,8 @@
         <Setter Property="Background" Value="{StaticResource DriversAccentBrush}" />
         <Setter Property="Foreground" Value="{StaticResource DriversTextPrimaryBrush}" />
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Padding" Value="14,8" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="14,7" />
         <Setter Property="FontSize" Value="12.5" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Cursor" Value="Hand" />
@@ -85,7 +88,8 @@
         <Setter Property="Foreground" Value="{StaticResource DriversTextPrimaryBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource DriversCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Padding" Value="12,7" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="12,6" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Cursor" Value="Hand" />
@@ -161,6 +165,7 @@
         <Setter Property="CaretBrush" Value="{StaticResource DriversTextPrimaryBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource DriversCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="MinHeight" Value="34" />
         <Setter Property="Padding" Value="10,6" />
         <Setter Property="FontSize" Value="12.5" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -194,15 +199,26 @@
         <Setter Property="Foreground" Value="{StaticResource DriversTextPrimaryBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource DriversCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="MaxDropDownHeight" Value="240" />
+        <Setter Property="IsTextSearchEnabled" Value="True" />
+        <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
         <Setter Property="Padding" Value="10,6" />
         <Setter Property="FontSize" Value="12.5" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="ItemsPanel">
+            <Setter.Value>
+                <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+            </Setter.Value>
+        </Setter>
         <Setter Property="ItemContainerStyle">
             <Setter.Value>
                 <Style TargetType="ComboBoxItem">
                     <Setter Property="Background" Value="#0F172A" />
                     <Setter Property="Foreground" Value="#F8FAFC" />
-                    <Setter Property="Padding" Value="10,6" />
+                    <Setter Property="Padding" Value="10,7" />
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="ComboBoxItem">
@@ -236,6 +252,7 @@
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
                                     <Border x:Name="ComboBorder"
+                                            MinHeight="34"
                                             Background="{StaticResource DriversInputBackgroundBrush}"
                                             BorderBrush="{StaticResource DriversCardBorderBrush}"
                                             BorderThickness="1"
@@ -284,12 +301,52 @@
                                     BorderThickness="1"
                                     CornerRadius="6"
                                     Margin="0,2,0,0">
-                                <ScrollViewer SnapsToDevicePixels="True">
-                                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained" />
+                                <ScrollViewer SnapsToDevicePixels="True" CanContentScroll="True">
+                                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
                                 </ScrollViewer>
                             </Border>
                         </Popup>
                     </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Clickable Statistic Row Button Style -->
+    <Style x:Key="DriversStatCardButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="{StaticResource DriversInputBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource DriversCardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,9" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="StatBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="7"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="StatBorder" Property="Background" Value="{StaticResource DriversSurfaceElevatedBrush}" />
+                            <Setter TargetName="StatBorder" Property="BorderBrush" Value="{StaticResource DriversAccentBrush}" />
+                        </Trigger>
+                        <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                            <Setter TargetName="StatBorder" Property="Background" Value="#172554" />
+                            <Setter TargetName="StatBorder" Property="BorderBrush" Value="{StaticResource DriversAccentBrush}" />
+                        </DataTrigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

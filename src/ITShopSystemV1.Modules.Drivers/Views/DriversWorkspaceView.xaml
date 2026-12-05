@@ -5,7 +5,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:conv="clr-namespace:ITShopSystemV1.Modules.Drivers.Converters"
              mc:Ignorable="d"
-             d:DesignHeight="820" d:DesignWidth="1120">
+             d:DesignHeight="860" d:DesignWidth="1180">
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -24,82 +24,29 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Workspace Header + Phase 2 Preview Notice -->
-            <Border Grid.Row="0"
-                    Style="{StaticResource DriversCardStyle}"
-                    Margin="0,0,0,14">
-                <DockPanel LastChildFill="True">
-                    <StackPanel DockPanel.Dock="Right"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Margin="12,0,0,0">
-                        <Button Content="Load UI Preview"
-                                Style="{StaticResource DriversSecondaryButtonStyle}"
-                                Command="{Binding LoadPreviewDataCommand}"
-                                Visibility="{Binding IsPreviewDataLoaded, Converter={StaticResource DriversInverseBoolToVis}}"
-                                Margin="0,0,8,0" />
-                        <Button Content="Clear Preview"
-                                Style="{StaticResource DriversSecondaryButtonStyle}"
-                                Command="{Binding ClearPreviewDataCommand}"
-                                Visibility="{Binding IsPreviewDataLoaded, Converter={StaticResource DriversBoolToVis}}"
-                                Margin="0,0,8,0" />
-                        <Button Content="Toggle Details"
-                                Style="{StaticResource DriversSecondaryButtonStyle}"
-                                Command="{Binding ToggleDetailsCommand}" />
-                    </StackPanel>
+            <!-- Clean Workspace Header -->
+            <StackPanel Grid.Row="0" Margin="0,0,0,16">
+                <TextBlock Text="{Binding Title}"
+                           Foreground="{StaticResource DriversTextPrimaryBrush}"
+                           FontSize="22"
+                           FontWeight="Bold" />
+                <TextBlock Text="{Binding Subtitle}"
+                           Foreground="{StaticResource DriversTextSecondaryBrush}"
+                           FontSize="12.5"
+                           Margin="0,4,0,0" />
+            </StackPanel>
 
-                    <StackPanel>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Title}"
-                                       Foreground="{StaticResource DriversTextPrimaryBrush}"
-                                       FontSize="20"
-                                       FontWeight="Bold" />
-                            <Border Background="{StaticResource DriversBadgeBackgroundBrush}"
-                                    CornerRadius="5"
-                                    Padding="8,3"
-                                    Margin="12,0,0,0"
-                                    VerticalAlignment="Center">
-                                <TextBlock Text="PHASE 2 UI"
-                                           Foreground="#93C5FD"
-                                           FontSize="10.5"
-                                           FontWeight="Bold" />
-                            </Border>
-                        </StackPanel>
-                        <TextBlock Text="{Binding RuntimeSummary}"
-                                   Foreground="{StaticResource DriversTextSecondaryBrush}"
-                                   FontSize="12"
-                                   Margin="0,4,0,0" />
-                    </StackPanel>
-                </DockPanel>
-            </Border>
-
-            <!-- Preview Banner (only visible when UI preview records are loaded) -->
-            <Border Grid.Row="1"
-                    Background="{StaticResource DriversWarningBannerBgBrush}"
-                    BorderBrush="{StaticResource DriversWarningBannerBorderBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="14,10"
-                    Margin="0,0,0,14"
-                    Visibility="{Binding IsPreviewDataLoaded, Converter={StaticResource DriversBoolToVis}}">
-                <TextBlock Foreground="#FDE68A"
-                           FontSize="12"
-                           TextWrapping="Wrap"
-                           Text="UI Preview Mode: The rows displayed below are limited design-preview records for testing search, filters, selection, and details layout. They are NOT detected Windows drivers. Real detection and scanning engines begin in Phases 3–4." />
-            </Border>
-
-            <!-- Row 2: Section A (Windows Selection) + Section B (Scan Controls) -->
-            <Grid Grid.Row="2" Margin="0,0,0,14">
+            <!-- Row 1: Section A (Windows Target Selection) + Section B (Scan Controls) -->
+            <Grid Grid.Row="1" Margin="0,0,0,14">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="1.6*" />
+                    <ColumnDefinition Width="1.55*" />
                     <ColumnDefinition Width="14" />
                     <ColumnDefinition Width="1*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Section A: Windows Selection -->
+                <!-- Section A: Windows Target Selection -->
                 <Border Grid.Column="0" Style="{StaticResource DriversCardStyle}">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,12">
@@ -119,46 +66,88 @@
                                        VerticalAlignment="Center" />
                         </DockPanel>
 
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
+                        <!-- Current Windows Info Banner -->
+                        <Border Background="{StaticResource DriversInputBackgroundBrush}"
+                                BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="12,9"
+                                Margin="0,0,0,12"
+                                Visibility="{Binding IsCurrentWindowsMode, Converter={StaticResource DriversBoolToVis}}">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Background="#1E293B"
+                                            BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="8,3"
+                                            Margin="0,0,6,0">
+                                        <TextBlock Text="{Binding HostRuntimeModeText}"
+                                                   Foreground="#93C5FD"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold" />
+                                    </Border>
+                                    <Border Background="#1E293B"
+                                            BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="8,3">
+                                        <TextBlock Text="{Binding HostPrivilegeText}"
+                                                   Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="Targeting the currently running Windows installation."
+                                           Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
 
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="Disk / Partition" Style="{StaticResource DriversFieldLabelStyle}" />
-                                <ComboBox Style="{StaticResource DriversComboBoxStyle}"
-                                          ItemsSource="{Binding AvailablePartitions}"
-                                          SelectedItem="{Binding SelectedPartition}"
-                                          DisplayMemberPath="DisplayName" />
-                            </StackPanel>
+                        <!-- Offline Windows Selectors -->
+                        <StackPanel Visibility="{Binding IsOfflineModeSelected, Converter={StaticResource DriversBoolToVis}}">
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
 
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="Windows Installation" Style="{StaticResource DriversFieldLabelStyle}" />
-                                <ComboBox Style="{StaticResource DriversComboBoxStyle}"
-                                          ItemsSource="{Binding AvailableInstallations}"
-                                          SelectedItem="{Binding SelectedInstallation}"
-                                          DisplayMemberPath="DisplayName" />
-                            </StackPanel>
-                        </Grid>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="DISK / PARTITION" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <ComboBox Style="{StaticResource DriversComboBoxStyle}"
+                                              ItemsSource="{Binding AvailablePartitions}"
+                                              SelectedItem="{Binding SelectedPartition}"
+                                              DisplayMemberPath="DisplayName" />
+                                </StackPanel>
 
-                        <Grid Margin="0,0,0,12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="10" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox Grid.Column="0"
-                                     Style="{StaticResource DriversTextBoxStyle}"
-                                     Text="{Binding ManualWindowsPath, UpdateSourceTrigger=PropertyChanged}"
-                                     IsReadOnly="True"
-                                     ToolTip="Select a Windows folder manually (e.g. D:\Windows)" />
-                            <Button Grid.Column="2"
-                                    Content="Browse..."
-                                    Style="{StaticResource DriversSecondaryButtonStyle}"
-                                    Command="{Binding BrowseWindowsPathCommand}" />
-                        </Grid>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="WINDOWS INSTALLATION" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <ComboBox Style="{StaticResource DriversComboBoxStyle}"
+                                              ItemsSource="{Binding AvailableInstallations}"
+                                              SelectedItem="{Binding SelectedInstallation}"
+                                              DisplayMemberPath="DisplayName" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0"
+                                         Style="{StaticResource DriversTextBoxStyle}"
+                                         Text="{Binding ManualWindowsPath, UpdateSourceTrigger=PropertyChanged}"
+                                         IsReadOnly="True"
+                                         ToolTip="Select an offline Windows folder manually (e.g. D:\Windows)" />
+                                <Button Grid.Column="2"
+                                        Content="Browse..."
+                                        Style="{StaticResource DriversSecondaryButtonStyle}"
+                                        Command="{Binding BrowseWindowsPathCommand}" />
+                            </Grid>
+                        </StackPanel>
 
                         <!-- Selected System Metadata Grid -->
                         <Border Background="{StaticResource DriversInputBackgroundBrush}"
@@ -174,7 +163,7 @@
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="8" />
+                                    <RowDefinition Height="10" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
@@ -184,7 +173,8 @@
                                                Foreground="{StaticResource DriversTextPrimaryBrush}"
                                                FontSize="12"
                                                FontWeight="SemiBold"
-                                               TextTrimming="CharacterEllipsis" />
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding SelectedWindowsEdition}" />
                                 </StackPanel>
 
                                 <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,8,0">
@@ -251,12 +241,12 @@
                                     Content="Start Scan"
                                     Style="{StaticResource DriversPrimaryButtonStyle}"
                                     Command="{Binding StartScanCommand}"
-                                    ToolTip="Driver scanning engine will be activated in Phase 4" />
+                                    ToolTip="Scanning engine unavailable — scheduled for Phase 4" />
                             <Button Grid.Column="2"
                                     Content="Stop Scan"
                                     Style="{StaticResource DriversDangerButtonStyle}"
                                     Command="{Binding StopScanCommand}"
-                                    ToolTip="Available when scanning is active (Phase 4)" />
+                                    ToolTip="Available during active scanning (Phase 4)" />
                         </Grid>
 
                         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
@@ -280,35 +270,58 @@
                                 BorderThickness="1"
                                 CornerRadius="8"
                                 Padding="12,10">
-                            <StackPanel>
-                                <TextBlock Text="SCAN STATUS" Style="{StaticResource DriversFieldLabelStyle}" />
-                                <TextBlock Text="{Binding ScanStatusText}"
-                                           Foreground="{StaticResource DriversTextPrimaryBrush}"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           TextWrapping="Wrap"
-                                           Margin="0,0,0,8" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="8" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
 
-                                <TextBlock Text="CURRENT OPERATION" Style="{StaticResource DriversFieldLabelStyle}" />
-                                <TextBlock Text="{Binding CurrentOperationText}"
-                                           Foreground="{StaticResource DriversTextSecondaryBrush}"
-                                           FontSize="12"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
+                                <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,10,0">
+                                    <TextBlock Text="SCAN STATUS" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <TextBlock Text="{Binding ScanStatusText}"
+                                               Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="0" Grid.Column="1" HorizontalAlignment="Right">
+                                    <TextBlock Text="ELAPSED TIME" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <TextBlock Text="{Binding ElapsedTimeText}"
+                                               Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                               FontSize="12"
+                                               FontFamily="Consolas"
+                                               FontWeight="SemiBold"
+                                               HorizontalAlignment="Right" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2">
+                                    <TextBlock Text="CURRENT OPERATION" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <TextBlock Text="{Binding CurrentOperationText}"
+                                               Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                               FontSize="12"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
                         </Border>
                     </DockPanel>
                 </Border>
             </Grid>
 
-            <!-- Row 3: Section C (Statistics) + Section D (Search & Filters) Side-by-Side & Collapsible -->
-            <Grid Grid.Row="3" Margin="0,0,0,14">
+            <!-- Row 2: Section C (Clickable Statistics) + Section D (Search & Filters) Side-by-Side & Collapsible -->
+            <Grid Grid.Row="2" Margin="0,0,0,14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1*" />
                     <ColumnDefinition Width="14" />
-                    <ColumnDefinition Width="1.5*" />
+                    <ColumnDefinition Width="1.65*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Box 1: Driver Statistics (Stacked Vertically + Expand/Collapse) -->
+                <!-- Box 1: Driver Statistics (Vertical Clickable Cards + Expand/Collapse) -->
                 <Border Grid.Column="0"
                         Style="{StaticResource DriversCardStyle}"
                         VerticalAlignment="Top">
@@ -338,11 +351,11 @@
 
                         <StackPanel Margin="0,12,0,0"
                                     Visibility="{Binding IsStatisticsExpanded, Converter={StaticResource DriversBoolToVis}}">
-                            <Border Background="{StaticResource DriversInputBackgroundBrush}"
-                                    BorderBrush="{StaticResource DriversCardBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="7"
-                                    Padding="12,9"
+                            <Button Style="{StaticResource DriversStatCardButtonStyle}"
+                                    Tag="{Binding IsTotalFilterActive}"
+                                    Command="{Binding FilterByStatisticCommand}"
+                                    CommandParameter="Total"
+                                    ToolTip="Show all driver packages"
                                     Margin="0,0,0,8">
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Right"
@@ -357,13 +370,13 @@
                                                FontWeight="SemiBold"
                                                VerticalAlignment="Center" />
                                 </DockPanel>
-                            </Border>
+                            </Button>
 
-                            <Border Background="{StaticResource DriversInputBackgroundBrush}"
-                                    BorderBrush="{StaticResource DriversCardBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="7"
-                                    Padding="12,9"
+                            <Button Style="{StaticResource DriversStatCardButtonStyle}"
+                                    Tag="{Binding IsAnalyzedFilterActive}"
+                                    Command="{Binding FilterByStatisticCommand}"
+                                    CommandParameter="Analyzed"
+                                    ToolTip="Filter table by Analyzed drivers"
                                     Margin="0,0,0,8">
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Right"
@@ -378,13 +391,13 @@
                                                FontWeight="SemiBold"
                                                VerticalAlignment="Center" />
                                 </DockPanel>
-                            </Border>
+                            </Button>
 
-                            <Border Background="{StaticResource DriversInputBackgroundBrush}"
-                                    BorderBrush="{StaticResource DriversCardBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="7"
-                                    Padding="12,9"
+                            <Button Style="{StaticResource DriversStatCardButtonStyle}"
+                                    Tag="{Binding IsExtractableFilterActive}"
+                                    Command="{Binding FilterByStatisticCommand}"
+                                    CommandParameter="Extractable"
+                                    ToolTip="Filter table by Extractable drivers"
                                     Margin="0,0,0,8">
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Right"
@@ -399,13 +412,13 @@
                                                FontWeight="SemiBold"
                                                VerticalAlignment="Center" />
                                 </DockPanel>
-                            </Border>
+                            </Button>
 
-                            <Border Background="{StaticResource DriversInputBackgroundBrush}"
-                                    BorderBrush="{StaticResource DriversCardBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="7"
-                                    Padding="12,9">
+                            <Button Style="{StaticResource DriversStatCardButtonStyle}"
+                                    Tag="{Binding IsFailedFilterActive}"
+                                    Command="{Binding FilterByStatisticCommand}"
+                                    CommandParameter="FailedAnalysis"
+                                    ToolTip="Filter table by Failed Analysis drivers">
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Right"
                                                Text="{Binding FailedAnalysisCount}"
@@ -419,12 +432,12 @@
                                                FontWeight="SemiBold"
                                                VerticalAlignment="Center" />
                                 </DockPanel>
-                            </Border>
+                            </Button>
                         </StackPanel>
                     </StackPanel>
                 </Border>
 
-                <!-- Box 2: Search & Filters (Single Box + Expand/Collapse) -->
+                <!-- Box 2: Search & Filters (Single Collapsible Box) -->
                 <Border Grid.Column="2"
                         Style="{StaticResource DriversCardStyle}"
                         VerticalAlignment="Top">
@@ -463,9 +476,10 @@
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Grid.Column="0">
-                                    <TextBlock Text="SEARCH (NAME, INF, HARDWARE ID)" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <TextBlock Text="SEARCH (PACKAGE NAME, INF NAME, HARDWARE ID)" Style="{StaticResource DriversFieldLabelStyle}" />
                                     <TextBox Style="{StaticResource DriversTextBoxStyle}"
-                                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Filter by Driver / Package Name, INF Name, or Hardware ID" />
                                 </StackPanel>
 
                                 <Button Grid.Column="2"
@@ -494,13 +508,16 @@
                                     <TextBlock Text="MANUFACTURER" Style="{StaticResource DriversFieldLabelStyle}" />
                                     <ComboBox Style="{StaticResource DriversComboBoxStyle}"
                                               ItemsSource="{Binding ManufacturerOptions}"
-                                              SelectedItem="{Binding SelectedManufacturer}" />
+                                              SelectedItem="{Binding SelectedManufacturer}"
+                                              ToolTip="Type characters while open to jump quickly in large lists" />
                                 </StackPanel>
                             </Grid>
 
-                            <!-- Architecture + Status -->
+                            <!-- Architecture + Status + Future Source -->
                             <Grid>
                                 <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="12" />
                                     <ColumnDefinition Width="*" />
@@ -519,14 +536,23 @@
                                               ItemsSource="{Binding StatusOptions}"
                                               SelectedItem="{Binding SelectedStatus}" />
                                 </StackPanel>
+
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Text="SOURCE (PHASE 4)" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <ComboBox Style="{StaticResource DriversComboBoxStyle}"
+                                              ItemsSource="{Binding SourceOptions}"
+                                              SelectedItem="{Binding SelectedSource}"
+                                              IsEnabled="{Binding IsSourceFilterEnabled}"
+                                              ToolTip="Package source filtering (DriverStore, Windows INF, System32) will be enabled in Phase 4" />
+                                </StackPanel>
                             </Grid>
                         </StackPanel>
                     </StackPanel>
                 </Border>
             </Grid>
 
-            <!-- Row 4: Section E (Drivers DataGrid + Collapsible Details Drawer) -->
-            <Border Grid.Row="4"
+            <!-- Row 3: Section E (Driver Packages Table + Details Panel) -->
+            <Border Grid.Row="3"
                     Style="{StaticResource DriversCardStyle}"
                     Margin="0,0,0,14">
                 <Grid>
@@ -536,7 +562,7 @@
                     </Grid.RowDefinitions>
 
                     <!-- DataGrid Toolbar -->
-                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                    <DockPanel Grid.Row="0" Margin="0,0,0,12">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <TextBlock VerticalAlignment="Center"
                                        Foreground="{StaticResource DriversTextSecondaryBrush}"
@@ -553,7 +579,11 @@
                                     Margin="0,0,6,0" />
                             <Button Content="Deselect All"
                                     Style="{StaticResource DriversSecondaryButtonStyle}"
-                                    Command="{Binding DeselectAllCommand}" />
+                                    Command="{Binding DeselectAllCommand}"
+                                    Margin="0,0,6,0" />
+                            <Button Content="{Binding DetailsToggleButtonText}"
+                                    Style="{StaticResource DriversSecondaryButtonStyle}"
+                                    Command="{Binding ToggleDetailsCommand}" />
                         </StackPanel>
                         <TextBlock Text="E. Driver Packages"
                                    Style="{StaticResource DriversSectionTitleStyle}"
@@ -567,80 +597,116 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <DataGrid Grid.Column="0"
-                                  Style="{StaticResource DriversDataGridStyle}"
-                                  ItemsSource="{Binding FilteredDrivers}"
-                                  SelectedItem="{Binding SelectedDriver, Mode=TwoWay}"
-                                  MinHeight="240"
-                                  MaxHeight="420">
-                            <DataGrid.Columns>
-                                <DataGridTemplateColumn Width="46" CanUserResize="False">
-                                    <DataGridTemplateColumn.HeaderTemplate>
-                                        <DataTemplate>
-                                            <CheckBox Style="{StaticResource DriversCheckBoxStyle}"
-                                                      IsChecked="{Binding Data.IsAllFilteredSelected, Source={StaticResource ViewModelProxy}, Mode=TwoWay}"
-                                                      ToolTip="Select / Deselect all visible drivers" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.HeaderTemplate>
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <CheckBox Style="{StaticResource DriversCheckBoxStyle}"
-                                                      IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
+                        <Grid Grid.Column="0" MinHeight="250" MaxHeight="440">
+                            <DataGrid Style="{StaticResource DriversDataGridStyle}"
+                                      ItemsSource="{Binding FilteredDrivers}"
+                                      SelectedItem="{Binding SelectedDriver, Mode=TwoWay}"
+                                      CanUserSortColumns="True"
+                                      HorizontalScrollBarVisibility="Auto"
+                                      VerticalScrollBarVisibility="Auto">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Width="46" CanUserResize="False" CanUserSort="False">
+                                        <DataGridTemplateColumn.HeaderTemplate>
+                                            <DataTemplate>
+                                                <CheckBox Style="{StaticResource DriversCheckBoxStyle}"
+                                                          IsChecked="{Binding Data.IsAllFilteredSelected, Source={StaticResource ViewModelProxy}, Mode=TwoWay}"
+                                                          ToolTip="Select / Deselect all visible packages" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.HeaderTemplate>
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <CheckBox Style="{StaticResource DriversCheckBoxStyle}"
+                                                          IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
 
-                                <DataGridTextColumn Header="Driver Name"
-                                                    Binding="{Binding DriverName}"
-                                                    Width="2*" />
-                                <DataGridTextColumn Header="Manufacturer"
-                                                    Binding="{Binding Manufacturer}"
-                                                    Width="1.2*" />
-                                <DataGridTextColumn Header="Version"
-                                                    Binding="{Binding Version}"
-                                                    Width="0.9*" />
-                                <DataGridTextColumn Header="Date"
-                                                    Binding="{Binding Date}"
-                                                    Width="0.8*" />
-                                <DataGridTextColumn Header="Category"
-                                                    Binding="{Binding Category}"
-                                                    Width="0.8*" />
-                                <DataGridTextColumn Header="INF Name"
-                                                    Binding="{Binding InfName}"
-                                                    Width="0.8*" />
-                                <DataGridTextColumn Header="Arch"
-                                                    Binding="{Binding Architecture}"
-                                                    Width="0.6*" />
-                                <DataGridTextColumn Header="Size"
-                                                    Binding="{Binding FormattedSize}"
-                                                    SortMemberPath="SizeBytes"
-                                                    Width="0.7*" />
+                                    <DataGridTextColumn Header="Driver / Package Name"
+                                                        Binding="{Binding DriverName}"
+                                                        MinWidth="190"
+                                                        Width="2*" />
+                                    <DataGridTextColumn Header="Manufacturer"
+                                                        Binding="{Binding Manufacturer}"
+                                                        MinWidth="125"
+                                                        Width="1.2*" />
+                                    <DataGridTextColumn Header="Version"
+                                                        Binding="{Binding Version}"
+                                                        MinWidth="95"
+                                                        Width="0.9*" />
+                                    <DataGridTextColumn Header="Date"
+                                                        Binding="{Binding Date}"
+                                                        MinWidth="90"
+                                                        Width="0.8*" />
+                                    <DataGridTextColumn Header="Category"
+                                                        Binding="{Binding Category}"
+                                                        MinWidth="90"
+                                                        Width="0.8*" />
+                                    <DataGridTextColumn Header="INF Name"
+                                                        Binding="{Binding InfName}"
+                                                        MinWidth="95"
+                                                        Width="0.85*" />
+                                    <DataGridTextColumn Header="Architecture"
+                                                        Binding="{Binding Architecture}"
+                                                        MinWidth="90"
+                                                        Width="0.7*" />
+                                    <DataGridTextColumn Header="Package Size"
+                                                        Binding="{Binding FormattedSize}"
+                                                        SortMemberPath="SizeBytes"
+                                                        MinWidth="95"
+                                                        Width="0.75*" />
 
-                                <DataGridTemplateColumn Header="Status"
-                                                        SortMemberPath="StatusDisplay"
-                                                        Width="1*">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Border Background="#0F172A"
-                                                    BorderBrush="{Binding Status, Converter={StaticResource DriverStatusToBrush}}"
-                                                    BorderThickness="1"
-                                                    CornerRadius="4"
-                                                    Padding="8,2"
-                                                    HorizontalAlignment="Left">
-                                                <TextBlock Text="{Binding StatusDisplay}"
-                                                           Foreground="{Binding Status, Converter={StaticResource DriverStatusToBrush}}"
-                                                           FontSize="11"
-                                                           FontWeight="SemiBold" />
-                                            </Border>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                            </DataGrid.Columns>
-                        </DataGrid>
+                                    <DataGridTemplateColumn Header="Status"
+                                                            SortMemberPath="StatusDisplay"
+                                                            MinWidth="110"
+                                                            Width="1*">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#0F172A"
+                                                        BorderBrush="{Binding Status, Converter={StaticResource DriverStatusToBrush}}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="8,2"
+                                                        HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding StatusDisplay}"
+                                                               Foreground="{Binding Status, Converter={StaticResource DriverStatusToBrush}}"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
 
-                        <!-- Collapsible Driver Details Drawer -->
+                            <!-- Empty State Overlay -->
+                            <Border Margin="1,38,1,1"
+                                    Background="#D90F172A"
+                                    IsHitTestVisible="False"
+                                    Visibility="{Binding FilteredDriversCount, Converter={StaticResource DriversIntZeroToVis}}">
+                                <StackPanel HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            MaxWidth="440"
+                                            Margin="24">
+                                    <TextBlock Text="{Binding EmptyTableTitle}"
+                                               Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                               FontSize="15"
+                                               FontWeight="Bold"
+                                               HorizontalAlignment="Center"
+                                               TextAlignment="Center" />
+                                    <TextBlock Text="{Binding EmptyTableMessage}"
+                                               Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                               FontSize="12.5"
+                                               TextWrapping="Wrap"
+                                               TextAlignment="Center"
+                                               Margin="0,6,0,0" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Collapsible Driver Details Panel -->
                         <Border Grid.Column="1"
-                                Width="300"
+                                Width="320"
+                                MaxHeight="440"
                                 Margin="14,0,0,0"
                                 Background="{StaticResource DriversInputBackgroundBrush}"
                                 BorderBrush="{StaticResource DriversCardBorderBrush}"
@@ -650,18 +716,33 @@
                                 Visibility="{Binding IsDetailsVisible, Converter={StaticResource DriversBoolToVis}}">
                             <ScrollViewer VerticalScrollBarVisibility="Auto">
                                 <StackPanel>
-                                    <TextBlock Text="Driver Details"
+                                    <TextBlock Text="Driver Package Details"
                                                Style="{StaticResource DriversSectionTitleStyle}"
                                                Margin="0,0,0,12" />
 
-                                    <TextBlock Text="Select a row in the table to inspect package metadata."
-                                               Foreground="{StaticResource DriversTextSecondaryBrush}"
-                                               FontSize="12"
-                                               TextWrapping="Wrap"
-                                               Visibility="{Binding SelectedDriver, Converter={StaticResource DriversInverseNullToVis}}" />
+                                    <!-- Empty Selection State -->
+                                    <Border Background="#1E293B"
+                                            BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="14"
+                                            Visibility="{Binding SelectedDriver, Converter={StaticResource DriversInverseNullToVis}}">
+                                        <StackPanel>
+                                            <TextBlock Text="No Package Selected"
+                                                       Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                       FontSize="13"
+                                                       FontWeight="SemiBold"
+                                                       Margin="0,0,0,4" />
+                                            <TextBlock Text="Select a driver package from the table to inspect its version, INF metadata, Hardware IDs, and included files."
+                                                       Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                                       FontSize="12"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
 
+                                    <!-- Selected Package Metadata -->
                                     <StackPanel Visibility="{Binding SelectedDriver, Converter={StaticResource DriversNullToVis}}">
-                                        <TextBlock Text="DRIVER NAME" Style="{StaticResource DriversFieldLabelStyle}" />
+                                        <TextBlock Text="DRIVER PACKAGE NAME" Style="{StaticResource DriversFieldLabelStyle}" />
                                         <TextBlock Text="{Binding SelectedDriver.DriverName}"
                                                    Foreground="{StaticResource DriversTextPrimaryBrush}"
                                                    FontSize="12.5"
@@ -669,51 +750,139 @@
                                                    TextWrapping="Wrap"
                                                    Margin="0,0,0,10" />
 
-                                        <TextBlock Text="PROVIDER" Style="{StaticResource DriversFieldLabelStyle}" />
-                                        <TextBlock Text="{Binding SelectedDriver.Provider}"
+                                        <TextBlock Text="MANUFACTURER / PROVIDER" Style="{StaticResource DriversFieldLabelStyle}" />
+                                        <TextBlock Text="{Binding SelectedDriver.ManufacturerProviderDisplay}"
                                                    Foreground="{StaticResource DriversTextPrimaryBrush}"
                                                    FontSize="12"
                                                    TextWrapping="Wrap"
                                                    Margin="0,0,0,10" />
 
-                                        <TextBlock Text="PUBLISHED / ORIGINAL INF" Style="{StaticResource DriversFieldLabelStyle}" />
-                                        <TextBlock Foreground="{StaticResource DriversTextPrimaryBrush}"
-                                                   FontSize="12"
-                                                   Margin="0,0,0,10">
-                                            <Run Text="{Binding SelectedDriver.InfName, Mode=OneWay}" />
-                                            <Run Text=" / " Foreground="#64748B" />
-                                            <Run Text="{Binding SelectedDriver.OriginalInfName, Mode=OneWay}" />
-                                        </TextBlock>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                                <TextBlock Text="VERSION" Style="{StaticResource DriversFieldLabelStyle}" />
+                                                <TextBlock Text="{Binding SelectedDriver.Version}"
+                                                           Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                           FontSize="12" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="DRIVER DATE" Style="{StaticResource DriversFieldLabelStyle}" />
+                                                <TextBlock Text="{Binding SelectedDriver.Date}"
+                                                           Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                           FontSize="12" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                                <TextBlock Text="INF FILE NAME" Style="{StaticResource DriversFieldLabelStyle}" />
+                                                <TextBlock Text="{Binding SelectedDriver.InfDisplay}"
+                                                           Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                           FontSize="12"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="ARCHITECTURE" Style="{StaticResource DriversFieldLabelStyle}" />
+                                                <TextBlock Text="{Binding SelectedDriver.Architecture}"
+                                                           Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                           FontSize="12" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                                <TextBlock Text="DRIVER CLASS" Style="{StaticResource DriversFieldLabelStyle}" />
+                                                <TextBlock Text="{Binding SelectedDriver.DriverClassDisplay}"
+                                                           Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                           FontSize="12"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="DIGITAL SIGNATURE" Style="{StaticResource DriversFieldLabelStyle}" />
+                                                <TextBlock Text="{Binding SelectedDriver.DigitalSignatureDisplay}"
+                                                           Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                           FontSize="12"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
 
                                         <TextBlock Text="CLASS GUID" Style="{StaticResource DriversFieldLabelStyle}" />
-                                        <TextBlock Text="{Binding SelectedDriver.ClassGuid}"
+                                        <TextBlock Text="{Binding SelectedDriver.ClassGuidDisplay}"
                                                    Foreground="{StaticResource DriversTextSecondaryBrush}"
                                                    FontSize="11.5"
                                                    TextWrapping="Wrap"
                                                    Margin="0,0,0,10" />
 
-                                        <TextBlock Text="CATALOG &amp; SIGNATURE" Style="{StaticResource DriversFieldLabelStyle}" />
-                                        <TextBlock Foreground="{StaticResource DriversTextPrimaryBrush}"
-                                                   FontSize="12"
+                                        <TextBlock Text="PACKAGE LOCATION" Style="{StaticResource DriversFieldLabelStyle}" />
+                                        <TextBlock Text="{Binding SelectedDriver.PackageLocationDisplay}"
+                                                   Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                                   FontSize="11.5"
                                                    TextWrapping="Wrap"
-                                                   Margin="0,0,0,10">
-                                            <Run Text="{Binding SelectedDriver.CatalogFile, Mode=OneWay}" />
-                                            <Run Text=" • " Foreground="#64748B" />
-                                            <Run Text="{Binding SelectedDriver.DigitalSignature, Mode=OneWay}" />
-                                        </TextBlock>
+                                                   Margin="0,0,0,10" />
 
                                         <TextBlock Text="HARDWARE IDS" Style="{StaticResource DriversFieldLabelStyle}" />
-                                        <TextBlock Text="{Binding SelectedDriver.HardwareIds}"
-                                                   Foreground="{StaticResource DriversTextSecondaryBrush}"
-                                                   FontSize="11.5"
-                                                   TextWrapping="Wrap"
-                                                   Margin="0,0,0,10" />
+                                        <Border Background="#1E293B"
+                                                BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="8,6"
+                                                Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <TextBlock Text="Not Detected"
+                                                           Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                                           FontSize="11.5"
+                                                           Visibility="{Binding SelectedDriver.HardwareIds.Count, Converter={StaticResource DriversIntZeroToVis}}" />
+                                                <ItemsControl ItemsSource="{Binding SelectedDriver.HardwareIds}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding}"
+                                                                       Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                                       FontSize="11"
+                                                                       FontFamily="Consolas"
+                                                                       TextWrapping="Wrap"
+                                                                       Margin="0,1" />
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
 
-                                        <TextBlock Text="PACKAGE SOURCE" Style="{StaticResource DriversFieldLabelStyle}" />
-                                        <TextBlock Text="{Binding SelectedDriver.PackageSource}"
-                                                   Foreground="{StaticResource DriversTextSecondaryBrush}"
-                                                   FontSize="11.5"
-                                                   TextWrapping="Wrap" />
+                                        <TextBlock Text="INCLUDED FILES" Style="{StaticResource DriversFieldLabelStyle}" />
+                                        <Border Background="#1E293B"
+                                                BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="8,6">
+                                            <StackPanel>
+                                                <TextBlock Text="None"
+                                                           Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                                           FontSize="11.5"
+                                                           Visibility="{Binding SelectedDriver.IncludedFiles.Count, Converter={StaticResource DriversIntZeroToVis}}" />
+                                                <ItemsControl ItemsSource="{Binding SelectedDriver.IncludedFiles}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding}"
+                                                                       Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                                       FontSize="11"
+                                                                       FontFamily="Consolas"
+                                                                       TextWrapping="Wrap"
+                                                                       Margin="0,1" />
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
                                     </StackPanel>
                                 </StackPanel>
                             </ScrollViewer>
@@ -722,16 +891,16 @@
                 </Grid>
             </Border>
 
-            <!-- Row 5: Section F (Extraction Controls) + Section G (Activity Log) -->
-            <Grid Grid.Row="5">
+            <!-- Row 4: Section F (Extraction Controls) + Section G (Collapsible Activity Log) -->
+            <Grid Grid.Row="4">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1*" />
                     <ColumnDefinition Width="14" />
-                    <ColumnDefinition Width="1.2*" />
+                    <ColumnDefinition Width="1.25*" />
                 </Grid.ColumnDefinitions>
 
                 <!-- Section F: Extraction Controls -->
-                <Border Grid.Column="0" Style="{StaticResource DriversCardStyle}">
+                <Border Grid.Column="0" Style="{StaticResource DriversCardStyle}" VerticalAlignment="Top">
                     <StackPanel>
                         <TextBlock Text="F. Extraction Controls"
                                    Style="{StaticResource DriversSectionTitleStyle}"
@@ -753,89 +922,163 @@
                                     Command="{Binding BrowseDestinationCommand}" />
                         </Grid>
 
+                        <!-- Extraction Options -->
+                        <Border Background="{StaticResource DriversInputBackgroundBrush}"
+                                BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12,10"
+                                Margin="0,0,0,12">
+                            <StackPanel>
+                                <CheckBox Content="Preserve Package Structure (Manufacturer / Category / Package)"
+                                          Style="{StaticResource DriversCheckBoxStyle}"
+                                          HorizontalAlignment="Left"
+                                          IsChecked="{Binding PreservePackageStructure, Mode=TwoWay}"
+                                          Margin="0,0,0,8" />
+                                <CheckBox Content="Verify Extracted Files (Size, INF/CAT &amp; SHA-256 Hash)"
+                                          Style="{StaticResource DriversCheckBoxStyle}"
+                                          HorizontalAlignment="Left"
+                                          IsChecked="{Binding VerifyExtractedFiles, Mode=TwoWay}"
+                                          Margin="0,0,0,8" />
+                                <TextBlock Text="OUTPUT LAYOUT PREVIEW" Style="{StaticResource DriversFieldLabelStyle}" />
+                                <TextBlock Text="{Binding BackupStructurePreview}"
+                                           Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                           FontSize="11"
+                                           FontFamily="Consolas"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
                         <WrapPanel>
-                            <Button Content="Extract All"
-                                    Style="{StaticResource DriversPrimaryButtonStyle}"
-                                    Command="{Binding ExtractAllCommand}"
-                                    ToolTip="Extraction &amp; verification engine will be implemented in Phase 5"
-                                    Margin="0,0,8,6" />
                             <Button Content="Extract Selected"
                                     Style="{StaticResource DriversPrimaryButtonStyle}"
                                     Command="{Binding ExtractSelectedCommand}"
-                                    ToolTip="Extraction &amp; verification engine will be implemented in Phase 5"
+                                    ToolTip="Extraction engine scheduled for Phase 5"
+                                    Margin="0,0,8,6" />
+                            <Button Content="Extract All"
+                                    Style="{StaticResource DriversPrimaryButtonStyle}"
+                                    Command="{Binding ExtractAllCommand}"
+                                    ToolTip="Extraction engine scheduled for Phase 5"
                                     Margin="0,0,8,6" />
                             <Button Content="Open Backup Folder"
                                     Style="{StaticResource DriversSecondaryButtonStyle}"
                                     Command="{Binding OpenBackupFolderCommand}"
                                     Margin="0,0,0,6" />
                         </WrapPanel>
-
-                        <TextBlock Text="Note: Extract All and Extract Selected become active once the Phase 5 Extraction &amp; Verification engine is connected."
-                                   Foreground="{StaticResource DriversTextSecondaryBrush}"
-                                   FontSize="11.5"
-                                   TextWrapping="Wrap"
-                                   Margin="0,8,0,0" />
                     </StackPanel>
                 </Border>
 
-                <!-- Section G: Activity Log -->
-                <Border Grid.Column="2" Style="{StaticResource DriversCardStyle}">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
+                <!-- Section G: Collapsible Activity Log -->
+                <Border Grid.Column="2" Style="{StaticResource DriversCardStyle}" VerticalAlignment="Top">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                            <Button DockPanel.Dock="Right"
-                                    Content="Clear Log"
-                                    Style="{StaticResource DriversSecondaryButtonStyle}"
-                                    Padding="10,4"
-                                    Command="{Binding ClearActivityLogCommand}" />
-                            <TextBlock Text="G. Activity Log"
-                                       Style="{StaticResource DriversSectionTitleStyle}"
-                                       VerticalAlignment="Center" />
-                        </DockPanel>
+                            <ToggleButton Grid.Column="0"
+                                          Style="{StaticResource DriversCollapsibleHeaderToggleStyle}"
+                                          IsChecked="{Binding IsActivityLogExpanded, Mode=TwoWay}">
+                                <DockPanel LastChildFill="True">
+                                    <Border DockPanel.Dock="Right"
+                                            Background="#0F172A"
+                                            BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="5"
+                                            Padding="8,2"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ActivityLogs.Count}"
+                                                   Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold" />
+                                    </Border>
+                                    <TextBlock Text="G. Activity Log"
+                                               Style="{StaticResource DriversSectionTitleStyle}"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+                            </ToggleButton>
 
-                        <Border Grid.Row="1"
+                            <StackPanel Grid.Column="1"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Margin="8,0,0,0">
+                                <Button Content="Save Log"
+                                        Style="{StaticResource DriversSecondaryButtonStyle}"
+                                        Padding="10,4"
+                                        MinHeight="30"
+                                        Command="{Binding SaveLogCommand}"
+                                        Margin="0,0,6,0" />
+                                <Button Content="Copy Log"
+                                        Style="{StaticResource DriversSecondaryButtonStyle}"
+                                        Padding="10,4"
+                                        MinHeight="30"
+                                        Command="{Binding CopyLogCommand}"
+                                        Margin="0,0,6,0" />
+                                <Button Content="Clear Log"
+                                        Style="{StaticResource DriversSecondaryButtonStyle}"
+                                        Padding="10,4"
+                                        MinHeight="30"
+                                        Command="{Binding ClearActivityLogCommand}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Margin="0,12,0,0"
                                 Background="{StaticResource DriversInputBackgroundBrush}"
                                 BorderBrush="{StaticResource DriversCardBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="8"
                                 Padding="8"
-                                Height="130">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                <ItemsControl ItemsSource="{Binding ActivityLogs}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Margin="2,3">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="60" />
-                                                    <ColumnDefinition Width="82" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
-                                                           Text="{Binding FormattedTime}"
-                                                           Foreground="#64748B"
-                                                           FontSize="11"
-                                                           FontFamily="Consolas" />
-                                                <TextBlock Grid.Column="1"
-                                                           Text="{Binding Level}"
-                                                           Foreground="{Binding Level, Converter={StaticResource ActivityLevelToBrush}}"
-                                                           FontSize="11"
-                                                           FontWeight="SemiBold" />
-                                                <TextBlock Grid.Column="2"
-                                                           Text="{Binding Message}"
-                                                           Foreground="{StaticResource DriversTextPrimaryBrush}"
-                                                           FontSize="11.5"
-                                                           TextWrapping="Wrap" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
+                                Height="165"
+                                Visibility="{Binding IsActivityLogExpanded, Converter={StaticResource DriversBoolToVis}}">
+                            <Grid>
+                                <TextBlock Text="No activity recorded yet."
+                                           Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                           FontSize="12"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Visibility="{Binding ActivityLogs.Count, Converter={StaticResource DriversIntZeroToVis}}" />
+
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding ActivityLogs}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="2,3">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="62" />
+                                                        <ColumnDefinition Width="68" />
+                                                        <ColumnDefinition Width="105" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0"
+                                                               Text="{Binding FormattedTime}"
+                                                               Foreground="#64748B"
+                                                               FontSize="11"
+                                                               FontFamily="Consolas" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding LevelDisplay}"
+                                                               Foreground="{Binding Level, Converter={StaticResource ActivityLevelToBrush}}"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold" />
+                                                    <TextBlock Grid.Column="2"
+                                                               Text="{Binding Operation}"
+                                                               Foreground="#94A3B8"
+                                                               FontSize="11"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Margin="0,0,6,0" />
+                                                    <TextBlock Grid.Column="3"
+                                                               Text="{Binding Message}"
+                                                               Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                               FontSize="11.5"
+                                                               TextWrapping="Wrap" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Grid>
                         </Border>
-                    </Grid>
+                    </StackPanel>
                 </Border>
             </Grid>
         </Grid>

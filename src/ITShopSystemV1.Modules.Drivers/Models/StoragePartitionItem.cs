@@ -11,4 +11,6 @@ public sealed record StoragePartitionItem
     public string PartitionStyle { get; init; } = string.Empty;
     public string MediaType { get; init; } = string.Empty;
     public bool IsAccessible { get; init; }
+
+    public override string ToString() => DisplayName;
 }
