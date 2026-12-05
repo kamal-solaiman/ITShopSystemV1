@@ -1,5 +1,4 @@
 using ITShopSystemV1.Core.Enums;
-using ITShopSystemV1.Core.Interfaces;
 using ITShopSystemV1.Core.Models;
 using ITShopSystemV1.Infrastructure.Drivers;
 using ITShopSystemV1.Infrastructure.Windows;
@@ -12,42 +11,40 @@ public sealed class MachineModelResolverTests
     private sealed class StubOfflineRegistryReader(OfflineMachineIdentityResult result) : IOfflineRegistryReader
     {
         public int MachineIdentityCalls { get; private set; }
+        public string LastSystemHivePath { get; private set; } = string.Empty;
 
-        public OfflineWindowsRegistryInfo ReadSoftwareHiveInfo(string windowsDirectory) =>
-            new(false, null, null, null, null, null);
+        public OfflineWindowsRegistryMetadata ReadSoftwareCurrentVersion(
+            string softwareHivePath,
+            CancellationToken cancellationToken = default) =>
+            new() { HiveParsed = false };
 
-        public IReadOnlyDictionary<string, string> ReadInstalledInfPublishedMap(string windowsDirectory) =>
-            new Dictionary<string, string>();
+        public OfflineDriverDatabaseResult ReadSystemDriverInfMappings(
+            string systemHivePath,
+            CancellationToken cancellationToken = default) =>
+            new() { HiveParsed = false };
 
-        public OfflineMachineIdentityResult ReadSystemMachineIdentity(string windowsDirectory)
+        public OfflineMachineIdentityResult ReadSystemMachineIdentity(
+            string systemHivePath,
+            CancellationToken cancellationToken = default)
         {
             MachineIdentityCalls++;
+            LastSystemHivePath = systemHivePath;
             return result;
         }
     }
 
-    private sealed class RecordingOnlineReader(string? manufacturer, string? model) : ICurrentWindowsRegistryReader
-    {
-        public int BiosReadCalls { get; private set; }
-
-        public CurrentWindowsRegistryInfo ReadInstalledWindowsInfo() =>
-            new(true, null, null, null, null, null);
-
-        public (string? Manufacturer, string? Model) ReadCurrentMachineBiosIdentity()
-        {
-            BiosReadCalls++;
-            return (manufacturer, model);
-        }
-    }
-
     [Fact]
-    public void Resolve_OfflineTarget_NeverReadsCurrentHostBios_AndUsesOfflineIdentity()
+    public void ResolveComputerModelFolderName_OfflineTarget_ReadsOfflineSystemHiveOnly()
     {
-        var onlineReader = new RecordingOnlineReader("HostManufacturer", "HostModel");
-        var offlineReader = new StubOfflineRegistryReader(
-            new OfflineMachineIdentityResult(true, "Lenovo", "ThinkPad T14 Gen 3", null, "OFFICE-PC", null));
+        var offlineReader = new StubOfflineRegistryReader(new OfflineMachineIdentityResult
+        {
+            HiveParsed = true,
+            SystemManufacturer = "Lenovo",
+            SystemProductName = "ThinkPad T14 Gen 3",
+            ComputerName = "OFFICE-PC"
+        });
 
-        var resolver = new MachineModelResolver(onlineReader, offlineReader);
+        var resolver = new MachineModelResolver(offlineReader);
         var target = new WindowsInstallation
         {
             Id = "offline-d",
@@ -56,22 +53,27 @@ public sealed class MachineModelResolverTests
             SystemInfo = new WindowsSystemInformation { WindowsDirectory = @"D:\Windows" }
         };
 
-        var identity = resolver.Resolve(target);
+        var folder = resolver.ResolveComputerModelFolderName(target);
 
-        Assert.Equal(0, onlineReader.BiosReadCalls);
         Assert.Equal(1, offlineReader.MachineIdentityCalls);
-        Assert.Equal("Lenovo_ThinkPad_T14_Gen_3", identity.FolderName);
-        Assert.Equal("Offline SYSTEM Hive (SystemInformation)", identity.Source);
+        Assert.Equal(System.IO.Path.Combine(@"D:\Windows", "System32", "Config", "SYSTEM"), offlineReader.LastSystemHivePath);
+        Assert.Equal("Lenovo_ThinkPad_T14_Gen_3", folder);
     }
 
     [Fact]
-    public void Resolve_OfflineTargetWithNoModelAndOnlyComputerName_FallsBackToComputerName()
+    public void ResolveComputerModelFolderName_OfflineTargetWithPlaceholderModel_FallsBackToBaseBoardOrComputerName()
     {
-        var onlineReader = new RecordingOnlineReader("HostMfg", "HostModel");
-        var offlineReader = new StubOfflineRegistryReader(
-            new OfflineMachineIdentityResult(true, "To be filled by O.E.M.", "System Product Name", null, "REPAIR-BENCH-04", null));
+        var offlineReader = new StubOfflineRegistryReader(new OfflineMachineIdentityResult
+        {
+            HiveParsed = true,
+            SystemManufacturer = "To be filled by O.E.M.",
+            SystemProductName = "System Product Name",
+            BaseBoardManufacturer = "Default string",
+            BaseBoardProduct = "Not Applicable",
+            ComputerName = "REPAIR-BENCH-04"
+        });
 
-        var resolver = new MachineModelResolver(onlineReader, offlineReader);
+        var resolver = new MachineModelResolver(offlineReader);
         var target = new WindowsInstallation
         {
             Id = "offline-e",
@@ -80,20 +82,48 @@ public sealed class MachineModelResolverTests
             SystemInfo = new WindowsSystemInformation { WindowsDirectory = @"E:\Windows" }
         };
 
-        var identity = resolver.Resolve(target);
+        var folder = resolver.ResolveComputerModelFolderName(target);
 
-        Assert.Equal(0, onlineReader.BiosReadCalls);
-        Assert.Equal("REPAIR-BENCH-04", identity.FolderName);
+        Assert.Equal("REPAIR-BENCH-04", folder);
     }
 
     [Fact]
-    public void Resolve_OfflineTargetWithoutAnyIdentity_UsesOfflineWindowsFallbackWithoutFabrication()
+    public void ResolveComputerModelFolderName_OfflineTargetWithValidBaseBoard_UsesBaseBoardWhenSystemModelMissing()
     {
-        var onlineReader = new RecordingOnlineReader("HostMfg", "HostModel");
-        var offlineReader = new StubOfflineRegistryReader(
-            new OfflineMachineIdentityResult(false, null, null, null, null, "Hive missing"));
+        var offlineReader = new StubOfflineRegistryReader(new OfflineMachineIdentityResult
+        {
+            HiveParsed = true,
+            SystemManufacturer = "System Manufacturer",
+            SystemProductName = "System Product Name",
+            BaseBoardManufacturer = "ASUSTeK COMPUTER INC.",
+            BaseBoardProduct = "ROG STRIX B550-F GAMING",
+            ComputerName = "WORKSTATION-01"
+        });
 
-        var resolver = new MachineModelResolver(onlineReader, offlineReader);
+        var resolver = new MachineModelResolver(offlineReader);
+        var target = new WindowsInstallation
+        {
+            Id = "offline-b",
+            IsCurrentWindows = false,
+            Confidence = WindowsDetectionConfidence.ValidInstallation,
+            SystemInfo = new WindowsSystemInformation { WindowsDirectory = @"E:\Windows" }
+        };
+
+        var folder = resolver.ResolveComputerModelFolderName(target);
+
+        Assert.Equal("ASUSTeK_COMPUTER_INC._ROG_STRIX_B550-F_GAMING", folder);
+    }
+
+    [Fact]
+    public void ResolveComputerModelFolderName_OfflineTargetWithoutAnyIdentity_UsesOfflineWindowsFallbackWithoutFabrication()
+    {
+        var offlineReader = new StubOfflineRegistryReader(new OfflineMachineIdentityResult
+        {
+            HiveParsed = false,
+            ErrorMessage = "Hive missing"
+        });
+
+        var resolver = new MachineModelResolver(offlineReader);
         var target = new WindowsInstallation
         {
             Id = "offline-f",
@@ -102,43 +132,51 @@ public sealed class MachineModelResolverTests
             SystemInfo = new WindowsSystemInformation { WindowsDirectory = @"F:\Windows" }
         };
 
-        var identity = resolver.Resolve(target);
+        var folder = resolver.ResolveComputerModelFolderName(target);
 
-        Assert.Equal(0, onlineReader.BiosReadCalls);
-        Assert.Equal("Offline_Windows", identity.FolderName);
+        Assert.Equal("Offline_Windows", folder);
     }
 
     [Fact]
-    public void Resolve_OnlineTargetWithPlaceholderOemStrings_DoesNotFabricateModelAndUsesUnknownSystem()
+    public void ResolveComputerModelFolderName_OnlineTarget_NeverReadsOfflineHive()
     {
-        var onlineReader = new RecordingOnlineReader("Default string", "To be filled by O.E.M.");
-        var offlineReader = new StubOfflineRegistryReader(
-            new OfflineMachineIdentityResult(false, null, null, null, null, null));
+        var offlineReader = new StubOfflineRegistryReader(new OfflineMachineIdentityResult
+        {
+            HiveParsed = true,
+            SystemManufacturer = "ShouldNotBeRead",
+            SystemProductName = "ShouldNotBeRead"
+        });
 
-        var resolver = new MachineModelResolver(onlineReader, offlineReader);
+        var resolver = new MachineModelResolver(offlineReader);
         var target = new WindowsInstallation
         {
             Id = "online-c",
             IsCurrentWindows = true,
             Confidence = WindowsDetectionConfidence.ValidInstallation,
-            SystemInfo = new WindowsSystemInformation
-            {
-                WindowsDirectory = @"C:\Windows",
-                ComputerName = null
-            }
+            SystemInfo = new WindowsSystemInformation { WindowsDirectory = @"C:\Windows" }
         };
 
-        var identity = resolver.Resolve(target);
+        var folder = resolver.ResolveComputerModelFolderName(target);
 
-        Assert.Equal(1, onlineReader.BiosReadCalls);
         Assert.Equal(0, offlineReader.MachineIdentityCalls);
-        Assert.Equal("Unknown_System", identity.FolderName);
+        Assert.False(string.IsNullOrWhiteSpace(folder));
     }
 
     [Fact]
-    public void SanitizeFolderName_RemovesInvalidCharsAndAvoidsManufacturerDuplication()
+    public void ResolveComputerModelFolderName_OverrideModel_SanitizesInvalidCharsAndReservedNames()
     {
-        Assert.Equal("Dell_Latitude_5430", MachineModelResolver.SanitizeFolderName("Dell Inc.", "Dell Latitude 5430"));
-        Assert.Equal("ASUS_ROG_Zephyrus_G14", MachineModelResolver.SanitizeFolderName("ASUSTeK", "ASUS ROG: Zephyrus/G14"));
+        var offlineReader = new StubOfflineRegistryReader(new OfflineMachineIdentityResult { HiveParsed = false });
+        var resolver = new MachineModelResolver(offlineReader);
+        var target = new WindowsInstallation
+        {
+            Id = "offline-override",
+            IsCurrentWindows = false,
+            Confidence = WindowsDetectionConfidence.ValidInstallation,
+            SystemInfo = new WindowsSystemInformation { WindowsDirectory = @"D:\Windows" }
+        };
+
+        Assert.Equal("Dell_Latitude_5430", resolver.ResolveComputerModelFolderName(target, "Dell Latitude 5430"));
+        Assert.Equal("ASUS_ROG_Zephyrus_G14", resolver.ResolveComputerModelFolderName(target, "ASUS ROG: Zephyrus/G14"));
+        Assert.Equal("_CON", resolver.ResolveComputerModelFolderName(target, "CON"));
     }
 }
