@@ -60,7 +60,7 @@ public sealed class WindowsOnlineDriverEnumerator : IOnlineDriverEnumerator
         }
         catch (Exception ex)
         {
-            _logger.Warning($"Failed reading live DriverDatabase\\DriverInfFiles: {ex.Message}");
+            _logger.Warning("Failed reading live DriverDatabase\\DriverInfFiles: {Message}", ex.Message);
         }
 
         // 2. SetupGetInfDriverStoreLocationW for oem*.inf files in <Windows>\INF (fills any gaps / exact INF path)
@@ -98,7 +98,7 @@ public sealed class WindowsOnlineDriverEnumerator : IOnlineDriverEnumerator
         }
         catch (Exception ex)
         {
-            _logger.Warning($"Failed querying SetupGetInfDriverStoreLocationW: {ex.Message}");
+            _logger.Warning("Failed querying SetupGetInfDriverStoreLocationW: {Message}", ex.Message);
         }
 
         return map;

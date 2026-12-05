@@ -33,7 +33,7 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
         if (handle.IsInvalid)
         {
             var err = Marshal.GetLastWin32Error();
-            _logger.Warning($"FindFirstVolumeW failed with Win32 error {err}.");
+            _logger.Warning("FindFirstVolumeW failed with Win32 error {Win32Error}.", err);
             return results;
         }
 
@@ -50,7 +50,7 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _logger.Warning($"Failed inspecting volume {volumeGuidPath}: {ex.Message}");
+                    _logger.Warning("Failed inspecting volume {VolumeGuidPath}: {Message}", volumeGuidPath, ex.Message);
                     results.Add(new NativeVolumeSnapshot
                     {
                         VolumeGuidPath = volumeGuidPath,

@@ -85,4 +85,28 @@ public sealed class ModuleExtensibilityTests
         Assert.True(await navService.NavigateToAsync("diagnostics"));
         Assert.IsType<SampleFutureViewModel>(navService.CurrentViewModel);
     }
+
+    [Fact]
+    public void AppBootstrapper_ResolvesAllShellAndModuleServicesWithoutMissingRegistrations()
+    {
+        var services = new ServiceCollection();
+        var logger = new LoggerConfiguration().CreateLogger();
+
+        AppBootstrapper.ConfigureServices(services, logger, Path.GetTempPath());
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateScopes = true,
+            ValidateOnBuild = true
+        });
+
+        Assert.NotNull(provider.GetRequiredService<MainWindowViewModel>());
+        Assert.NotNull(provider.GetRequiredService<HomeViewModel>());
+        Assert.NotNull(provider.GetRequiredService<IStorageDiscoveryService>());
+        Assert.NotNull(provider.GetRequiredService<IWindowsDetectionService>());
+        Assert.NotNull(provider.GetRequiredService<IDriverScanningService>());
+        Assert.NotNull(provider.GetRequiredService<IDriverExtractionService>());
+        Assert.NotNull(provider.GetRequiredService<IDriverRestorationService>());
+        Assert.NotNull(provider.GetRequiredService<ITShopSystemV1.Modules.Drivers.ViewModels.DriversWorkspaceViewModel>());
+    }
 }

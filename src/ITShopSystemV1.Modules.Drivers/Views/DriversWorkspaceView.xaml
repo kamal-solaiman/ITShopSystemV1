@@ -1262,7 +1262,14 @@
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
 
-                                    <DataGridTextColumn Header="Driver / Package" Binding="{Binding DriverName}" Width="1.5*" />
+                                    <DataGridTextColumn Header="Driver / Package" Binding="{Binding DriverName}" MinWidth="160" Width="1.5*">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                                <Setter Property="ToolTip" Value="{Binding DriverName}" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
                                     <DataGridTextColumn Header="Category" Binding="{Binding CategoryDisplay}" Width="100" />
                                     <DataGridTextColumn Header="INF" Binding="{Binding OriginalInf}" Width="120" />
                                     <DataGridTextColumn Header="Version" Binding="{Binding VersionDisplay}" Width="105" />
@@ -1308,7 +1315,8 @@
                                 </DataGrid.Columns>
                             </DataGrid>
 
-                            <Border Background="#CC0F172A"
+                            <Border Margin="1,38,1,1"
+                                    Background="#CC0F172A"
                                     CornerRadius="8"
                                     IsHitTestVisible="False"
                                     Visibility="{Binding FilteredBackupPackages.Count, Converter={StaticResource DriversIntZeroToVis}}">

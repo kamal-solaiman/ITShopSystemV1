@@ -139,6 +139,16 @@ public sealed class WindowsDriverInstallCommandExecutor : IDriverInstallCommandE
             };
         }
 
+        if (!Directory.Exists(Path.Combine(offlineImageRoot, "Windows")))
+        {
+            return new DriverInstallCommandOutcome
+            {
+                Status = DriverPackageRestorationStatus.Failed,
+                Method = OfflineMethodName,
+                ErrorText = $"Offline Windows image root '{offlineImageRoot}' does not contain a Windows directory."
+            };
+        }
+
         if (IsHostOsImageRoot(offlineImageRoot))
         {
             return new DriverInstallCommandOutcome
@@ -244,7 +254,7 @@ public sealed class WindowsDriverInstallCommandExecutor : IDriverInstallCommandE
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Failed terminating cancelled driver process '{psi.FileName}': {ex.Message}");
+                _logger.Warning("Failed terminating cancelled driver process {Tool}: {Message}", psi.FileName, ex.Message);
             }
 
             throw;

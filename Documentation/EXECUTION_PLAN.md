@@ -47,6 +47,52 @@
 - [x] Add Phase 6 unit/mock/fixture tests (`DriverBackupReaderTests`, `DriverCompatibilityCheckerTests`, `DriverRestorationServiceTests`, `WindowsDriverInstallCommandExecutorTests`, and `DriversWorkspaceViewModelTests`).
 - [ ] **Pending Environment Verification:** Run `dotnet build`, `dotnet test`, and test real online PnPUtil and offline DISM restoration in a disposable Windows 10/11 / WinPE test environment with `.NET 10 SDK`.
 
-## Phase 7 — Reporting, Testing & Optimization
-- Export structured reports in `TXT`, `CSV`, `JSON`, and `HTML` alongside Serilog execution logs.
-- Comprehensive end-to-end Windows/WinPE validation, large DriverStore performance tuning, and Release publishing.
+## Phase 7 — Final Testing, Optimization & Quality Assurance (Code Audit & Static Checks Complete — Windows Runtime Verification Pending)
+- [x] Complete repository-wide audit across Solution, Core, Infrastructure, DI, ViewModels, Views, Win32 APIs, logging, security, and error handling.
+- [x] Fixed concrete issues discovered during Phase 7 QA audit:
+  - Fixed `CancellationTokenSource` disposal race conditions in `DriversWorkspaceViewModel` (`RefreshDetectionAsync`, `StartScanAsync`, `RefreshInstallationsForSelectedPartitionAsync`) and ensured `IsDetecting`, `CanStartScan`, and `CanStartExtraction` enforce full mutual exclusion.
+  - Fixed Serilog wrong-overload calls (`_logger.Error(msg, ex)` -> `_logger.Error(ex, ..., ex.Message)`) and eliminated interpolated string log templates containing `{GUID}` / `{ex.Message}` across `StorageDiscoveryService`, `WindowsNativeStorageProbe`, `CurrentWindowsRegistryReader`, `WindowsDetectionService`, `WindowsOnlineDriverEnumerator`, `WindowsDriverInstallCommandExecutor`, `DriverBackupReader`, and `DriversWorkspaceViewModel`.
+  - Added explicit `Windows` subfolder validation in `WindowsDriverInstallCommandExecutor.AddOfflinePackageAsync` before invoking `dism.exe`.
+  - Offloaded `DriverBackupReader.ReadAndValidateAsync` onto background threads and ensured corrupted manifests always classify as `BackupValidationStatus.MissingManifestFallback` (unverified).
+  - Preserved `DriverPackageCategory` enum values when `JsonBackupManifestWriter` merges incremental manifests.
+  - Enabled `DataGrid` row virtualization (`EnableRowVirtualization`, `VirtualizingPanel.IsVirtualizing`, `VirtualizationMode=Recycling`), trimmed long driver names with tooltips in the Restore grid, and aligned the Restore empty-state overlay margin (`1,38,1,1`).
+- [x] Added Phase 7 regression tests (`ModuleExtensibilityTests.AppBootstrapper_ResolvesAllShellAndModuleServicesWithoutMissingRegistrations`, `DriversWorkspaceViewModelTests.CancelDetectionAndScan_WhileInFlight_CancelsCleanlyWithoutObjectDisposedException`, and `DriverExtractionServiceTests` category-merge assertions).
+- [ ] **Pending Windows Environment Execution:** Run `dotnet restore`, `dotnet build -c Release`, `dotnet test -c Release`, and execute the Windows 10/11/WinPE manual verification matrix on a `.NET 10 SDK` Windows machine.
+
+---
+
+## Build, Installation & Testing Instructions (Windows .NET 10 SDK)
+
+### Prerequisites
+- Windows 10 (21H2+) or Windows 11 (x64 or ARM64)
+- [.NET 10 SDK](https://dotnet.microsoft.com/) (includes `Microsoft.WindowsDesktop.App` WPF targeting pack)
+- NuGet access to `https://api.nuget.org/v3/index.json` (configured in `NuGet.Config`)
+
+### Restore & Build
+```powershell
+dotnet restore ITShopSystemV1.sln
+dotnet build ITShopSystemV1.sln -c Debug
+dotnet build ITShopSystemV1.sln -c Release
+```
+
+### Run Automated Test Suite
+```powershell
+dotnet test ITShopSystemV1.sln -c Release --verbosity normal
+```
+
+### Publish for Deployment / WinPE
+- **Framework-dependent Windows desktop build:**
+  ```powershell
+  dotnet publish src\ITShopSystemV1.App\ITShopSystemV1.App.csproj -c Release -r win-x64 --self-contained false -o publish\win-x64
+  ```
+- **Self-contained WinPE / portable build:**
+  ```powershell
+  dotnet publish src\ITShopSystemV1.App\ITShopSystemV1.App.csproj -c Release -r win-x64 --self-contained true -o publish\winpe-x64
+  ```
+- To run elevated operations (raw `PhysicalDriveN` partition layouts, offline `System32\Config` hive reads on protected drives, and live `pnputil.exe` driver installation), launch `ITShopSystemV1.exe` as **Administrator** (or inside WinPE where processes run as `SYSTEM`).
+
+### Known Limitations
+1. Offline registry reading (`OfflineRegistryHiveReader`) parses flushed `SOFTWARE` and `SYSTEM` hive files directly and does not replay `.LOG1`/`.LOG2` transaction logs from unclean shutdowns.
+2. Offline signature inspection (`CatalogSignatureInspector`) inspects package `.cat`/`.sys` signer subjects rather than verifying against the offline disk's `CatRoot` trust store.
+3. Live driver installation (`pnputil.exe`) and offline image servicing (`dism.exe`) require Windows/WinPE and Administrator/`SYSTEM` privileges; failed/unsigned packages are reported honestly and never forced (`/force` and `/ForceUnsigned` are never used).
+4. Automated compilation (`dotnet build`), unit test execution (`dotnet test`), and real Windows/WinPE hardware testing have **not** been executed in this repository's Linux build sandbox and must be run on Windows before any production release.
