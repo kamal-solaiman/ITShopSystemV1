@@ -2,6 +2,7 @@ using ITShopSystemV1.Core.Interfaces;
 using ITShopSystemV1.Infrastructure.FileSystem;
 using ITShopSystemV1.Infrastructure.Logging;
 using ITShopSystemV1.Infrastructure.Services;
+using ITShopSystemV1.Infrastructure.Storage;
 using ITShopSystemV1.Infrastructure.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -31,6 +32,14 @@ public static class DependencyInjection
         services.AddSingleton<IFileSystemService, FileSystemService>();
         services.AddSingleton<IEnvironmentInfoService>(_ => new EnvironmentInfoService(logDirectory));
         services.AddSingleton<IModuleCatalog, ModuleCatalog>();
+
+        // Phase 3: Read-only Storage Discovery & Windows Detection Engine
+        services.AddSingleton<INativeStorageProbe, WindowsNativeStorageProbe>();
+        services.AddSingleton<IStorageDiscoveryService, StorageDiscoveryService>();
+        services.AddSingleton<IPeMetadataReader, PeMetadataReader>();
+        services.AddSingleton<IOfflineRegistryReader, OfflineRegistryHiveReader>();
+        services.AddSingleton<ICurrentWindowsRegistryReader, CurrentWindowsRegistryReader>();
+        services.AddSingleton<IWindowsDetectionService, WindowsDetectionService>();
 
         return services;
     }

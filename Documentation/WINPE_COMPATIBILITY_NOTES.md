@@ -21,3 +21,19 @@
    - **Mitigation:** `EnvironmentInfoService.DetectWinPE()` checks `HKLM\SYSTEM\CurrentControlSet\Control\MiniNT`, and `SerilogConfigurator.ResolveLogDirectory(isWinPE)` probes writable candidate directories with fallback to `AppContext.BaseDirectory\Logs` or `%TEMP%`.
 6. **Source System Protection**
    - All inspection and extraction operations must open source Windows volumes strictly read-only and write outputs only to the user-selected destination (e.g., external USB drive) and application logs.
+
+## 2. Phase 3 Windows Detection Engine — WinPE Behavior & Limitations
+
+1. **Zero WMI Dependency in Storage Discovery**
+   - `StorageDiscoveryService` uses Win32 `kernel32.dll` volume APIs (`FindFirstVolumeW`, `GetVolumePathNamesForVolumeNameW`, `GetVolumeInformationW`, `GetDiskFreeSpaceExW`) and `DeviceIoControl` (`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`, `IOCTL_DISK_GET_PARTITION_INFO_EX`, `IOCTL_DISK_GET_DRIVE_LAYOUT_EX`, `IOCTL_STORAGE_QUERY_PROPERTY`) via `WindowsNativeStorageProbe`.
+   - It does **not** require the `WinPE-WMI` optional component or the WMI service.
+2. **Read-Only Offline Registry Inspection**
+   - `OfflineRegistryHiveReader` parses `Windows\System32\Config\SOFTWARE` directly via read-only `FileStream` (`FileAccess.Read`, `FileShare.ReadWrite | FileShare.Delete`) without calling `RegLoadKey`.
+   - **Limitation:** Unflushed registry transaction log files (`.LOG1` / `.LOG2`) are not replayed because replaying dirty hives requires modifying or staging copies. If an offline hive was left dirty after an unclean shutdown, some values may reflect the last flushed state or fail verification (`PossibleInstallation`).
+3. **WinPE Live OS vs. Target Disk Windows**
+   - When booted into WinPE (`X:\Windows`), `CurrentWindowsRegistryReader` detects `HKLM\SYSTEM\CurrentControlSet\Control\MiniNT` / `InstallationType=WindowsPE` and classifies `X:\Windows` as the running WinPE OS while fixed partitions such as `C:\Windows` are discovered under **Offline Windows** so technicians can target the machine's offline OS.
+4. **BitLocker, Unlettered Partitions & Permissions**
+   - Partitions without drive letters are NOT auto-mounted or assigned letters. If Windows already exposes a readable volume object (`\\?\Volume{...}\`), read-only inspection proceeds via the Volume GUID path; otherwise (e.g., locked BitLocker, MSR, unformatted, or offline volumes), the partition is reported as inaccessible with a clear reason.
+   - Standard (non-elevated) Windows users may receive `AccessDenied` for raw `PhysicalDriveN` partition tables or `System32\Config` hives on other Windows installations.
+5. **WPF Independence**
+   - `IStorageDiscoveryService` and `IWindowsDetectionService` reside in `Core` / `Infrastructure` with zero WPF dependencies, allowing headless CLI or service reuse without UI assemblies.

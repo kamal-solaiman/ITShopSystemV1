@@ -10,8 +10,7 @@ using Xunit;
 namespace ITShopSystemV1.Drivers.Tests;
 
 /// <summary>
-/// UI-only ViewModel tests for DriversWorkspaceViewModel using explicit test fixtures.
-/// These tests do NOT exercise live Windows/DriverStore scanning or extraction engines.
+/// ViewModel unit and Phase 3 UI-integration tests for DriversWorkspaceViewModel.
 /// </summary>
 public sealed class DriversWorkspaceViewModelTests
 {
@@ -38,6 +37,77 @@ public sealed class DriversWorkspaceViewModelTests
             LogDirectory = Path.GetTempPath(),
             MachineName = "TEST-WORKSTATION"
         };
+    }
+
+    private sealed class StubStorageDiscoveryService(StorageDiscoveryResult result) : IStorageDiscoveryService
+    {
+        public Task<StorageDiscoveryResult> DiscoverStorageAsync(
+            IProgress<WindowsDetectionProgress>? progress = null,
+            CancellationToken cancellationToken = default) => Task.FromResult(result);
+    }
+
+    private sealed class StubWindowsDetectionService : IWindowsDetectionService
+    {
+        public WindowsDetectionResult AllResult { get; set; } = new();
+        public Func<IEnumerable<StoragePartition>, IReadOnlyList<WindowsInstallation>>? OfflineByPartition { get; set; }
+        public Func<string, WindowsInstallation>? ManualValidator { get; set; }
+
+        public Task<WindowsInstallation?> DetectCurrentWindowsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(AllResult.CurrentInstallation);
+
+        public Task<WindowsDetectionResult> DetectAllAsync(
+            IProgress<WindowsDetectionProgress>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Report(new WindowsDetectionProgress { Percentage = 100, Stage = "Complete", Message = "Done" });
+            return Task.FromResult(AllResult);
+        }
+
+        public Task<IReadOnlyList<WindowsInstallation>> DetectOfflineWindowsAsync(
+            IEnumerable<StoragePartition> partitions,
+            IProgress<WindowsDetectionProgress>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var list = OfflineByPartition is not null
+                ? OfflineByPartition(partitions)
+                : AllResult.OfflineInstallations;
+            return Task.FromResult(list);
+        }
+
+        public Task<WindowsInstallation> ValidateManualWindowsFolderAsync(
+            string folderPath,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ManualValidator is not null)
+            {
+                return Task.FromResult(ManualValidator(folderPath));
+            }
+
+            return Task.FromResult(new WindowsInstallation
+            {
+                Id = $"manual-{folderPath}",
+                IsManualSelection = true,
+                Confidence = WindowsDetectionConfidence.ValidInstallation,
+                ConfidenceReason = "Verified manual Windows folder.",
+                PartitionDisplay = "Drive (D:)",
+                SystemInfo = new WindowsSystemInformation
+                {
+                    ProductName = "Windows 11 Pro",
+                    Edition = "Professional",
+                    DisplayVersion = "23H2",
+                    Version = "10.0.22631.4460",
+                    BuildNumber = "22631.4460",
+                    Architecture = "x64",
+                    SystemDrive = "D:",
+                    WindowsDirectory = folderPath,
+                    SystemDirectory = Path.Combine(folderPath, "System32"),
+                    InstallationPath = folderPath
+                }
+            });
+        }
     }
 
     private sealed class StubFolderPickerService(string? folderToReturn) : IFolderPickerService
@@ -69,11 +139,15 @@ public sealed class DriversWorkspaceViewModelTests
         string? pickedFolder = null,
         bool openFolderSucceeds = true,
         string? saveLogPath = null,
-        StubClipboardService? clipboard = null)
+        StubClipboardService? clipboard = null,
+        StubWindowsDetectionService? detectionService = null)
     {
+        var detector = detectionService ?? new StubWindowsDetectionService();
         return new DriversWorkspaceViewModel(
             new NullAppLogger(),
             new StubEnvironmentInfoService(),
+            new StubStorageDiscoveryService(detector.AllResult.Storage),
+            detector,
             new StubFolderPickerService(pickedFolder),
             new StubFolderLauncherService(openFolderSucceeds),
             new StubSaveFilePickerService(saveLogPath),
@@ -180,6 +254,187 @@ public sealed class DriversWorkspaceViewModelTests
     }
 
     [Fact]
+    public async Task OnNavigatedToAsync_PopulatesCurrentAndOfflineWindows_AndUpdatesMetadataWhenSwitchingModesOrInstallations()
+    {
+        var partC = new StoragePartition
+        {
+            Id = "disk0-part2",
+            DiskNumber = 0,
+            PartitionNumber = 2,
+            DriveLetter = "C:",
+            RootPath = @"C:\",
+            FileSystem = "NTFS",
+            TotalSizeBytes = 128_000_000_000,
+            IsAccessible = true
+        };
+        var partD = new StoragePartition
+        {
+            Id = "disk1-part1",
+            DiskNumber = 1,
+            PartitionNumber = 1,
+            DriveLetter = "D:",
+            RootPath = @"D:\",
+            FileSystem = "NTFS",
+            TotalSizeBytes = 256_000_000_000,
+            IsAccessible = true
+        };
+        var partData = new StoragePartition
+        {
+            Id = "disk1-part2",
+            DiskNumber = 1,
+            PartitionNumber = 2,
+            DriveLetter = "E:",
+            RootPath = @"E:\",
+            FileSystem = "NTFS",
+            TotalSizeBytes = 512_000_000_000,
+            IsAccessible = true
+        };
+
+        var currentOs = new WindowsInstallation
+        {
+            Id = "current-c",
+            IsCurrentWindows = true,
+            Confidence = WindowsDetectionConfidence.ValidInstallation,
+            ConfidenceReason = "Verified live OS.",
+            PartitionId = partC.Id,
+            PartitionDisplay = partC.DisplayName,
+            SystemInfo = new WindowsSystemInformation
+            {
+                ProductName = "Windows 11 Pro",
+                Edition = "Professional",
+                Version = "10.0.22631.4460",
+                BuildNumber = "22631.4460",
+                Architecture = "x64",
+                SystemDrive = "C:",
+                WindowsDirectory = @"C:\Windows",
+                InstallationPath = @"C:\Windows"
+            }
+        };
+
+        var offlineOsD1 = new WindowsInstallation
+        {
+            Id = "offline-d1",
+            IsCurrentWindows = false,
+            Confidence = WindowsDetectionConfidence.ValidInstallation,
+            ConfidenceReason = "Verified offline Windows 10 OS.",
+            PartitionId = partD.Id,
+            PartitionDisplay = partD.DisplayName,
+            SystemInfo = new WindowsSystemInformation
+            {
+                ProductName = "Windows 10 Enterprise",
+                Edition = "Enterprise",
+                Version = "10.0.19045.3803",
+                BuildNumber = "19045.3803",
+                Architecture = "x64",
+                SystemDrive = "D:",
+                WindowsDirectory = @"D:\Windows",
+                InstallationPath = @"D:\Windows"
+            }
+        };
+
+        var offlineOsD2 = new WindowsInstallation
+        {
+            Id = "offline-d2",
+            IsCurrentWindows = false,
+            Confidence = WindowsDetectionConfidence.PossibleInstallation,
+            ConfidenceReason = "Secondary installation candidate.",
+            PartitionId = partD.Id,
+            PartitionDisplay = partD.DisplayName,
+            SystemInfo = new WindowsSystemInformation
+            {
+                ProductName = "Windows Server 2022",
+                Edition = "ServerStandard",
+                Version = "10.0.20348.2400",
+                BuildNumber = "20348.2400",
+                Architecture = "ARM64",
+                SystemDrive = "D:",
+                WindowsDirectory = @"D:\WindowsServer",
+                InstallationPath = @"D:\WindowsServer"
+            }
+        };
+
+        var detection = new StubWindowsDetectionService
+        {
+            AllResult = new WindowsDetectionResult
+            {
+                CurrentInstallation = currentOs,
+                OfflineInstallations = [offlineOsD1, offlineOsD2],
+                Storage = new StorageDiscoveryResult
+                {
+                    Partitions = [partC, partD, partData]
+                }
+            },
+            OfflineByPartition = parts => parts.Any(p => p.Id == partD.Id) ? [offlineOsD1, offlineOsD2] : []
+        };
+
+        var vm = CreateViewModel(detectionService: detection);
+        await vm.OnNavigatedToAsync();
+
+        // Scenario 1 & 12: Current Windows mode auto-populated cleanly
+        Assert.True(vm.IsCurrentWindowsMode);
+        Assert.Equal("Windows 11 Pro", vm.SelectedWindowsEdition);
+        Assert.Equal("22631.4460", vm.SelectedWindowsBuild);
+        Assert.Equal(@"C:\Windows", vm.SelectedWindowsPath);
+
+        // Scenario 12: Switch to Offline mode -> selects D: and shows Windows 10 Enterprise (no stale C: data)
+        vm.SelectedScanMode = DriverScanMode.OfflineWindows;
+        Assert.Equal(partD.Id, vm.SelectedPartition?.Id);
+        Assert.Equal("Windows 10 Enterprise", vm.SelectedWindowsEdition);
+        Assert.Equal(@"D:\Windows", vm.SelectedWindowsPath);
+
+        // Scenario 14: Selecting another installation updates all displayed metadata
+        vm.SelectedInstallation = vm.AvailableInstallations.First(i => i.Id == offlineOsD2.Id);
+        Assert.Equal("Windows Server 2022", vm.SelectedWindowsEdition);
+        Assert.Equal("10.0.20348.2400", vm.SelectedWindowsVersion);
+        Assert.Equal("20348.2400", vm.SelectedWindowsBuild);
+        Assert.Equal("ARM64", vm.SelectedWindowsArchitecture);
+        Assert.Equal(@"D:\WindowsServer", vm.SelectedWindowsPath);
+
+        // Switching to E: (no Windows) clears stale offline installation cleanly
+        vm.SelectedPartition = vm.AvailablePartitions.First(p => p.Id == partData.Id);
+        await Task.Delay(50);
+
+        Assert.Null(vm.SelectedInstallation);
+        Assert.Equal("Not Detected", vm.SelectedWindowsPath);
+        Assert.Contains("No Windows installation detected", vm.TargetValidationMessage);
+
+        // Switching back to Current Windows restores live OS cleanly
+        vm.SelectedScanMode = DriverScanMode.CurrentWindows;
+        Assert.Equal("Windows 11 Pro", vm.SelectedWindowsEdition);
+        Assert.Equal(@"C:\Windows", vm.SelectedWindowsPath);
+    }
+
+    [Fact]
+    public async Task ManualFolderValidation_RejectsInvalidFolderWithoutSubstitutingAnotherPath()
+    {
+        var detection = new StubWindowsDetectionService
+        {
+            ManualValidator = path => new WindowsInstallation
+            {
+                Id = "manual-invalid",
+                IsManualSelection = true,
+                Confidence = WindowsDetectionConfidence.NotAWindowsInstallation,
+                ConfidenceReason = $"'{path}' does not contain System32, System32\\Config, or INF directories.",
+                PartitionDisplay = path,
+                SystemInfo = new WindowsSystemInformation
+                {
+                    WindowsDirectory = path,
+                    InstallationPath = path
+                }
+            }
+        };
+
+        var vm = CreateViewModel(pickedFolder: @"E:\RandomFolder", detectionService: detection);
+        await vm.ValidateAndSelectManualFolderAsync(@"E:\RandomFolder");
+
+        Assert.True(vm.IsOfflineModeSelected);
+        Assert.Equal(@"E:\RandomFolder", vm.SelectedWindowsPath);
+        Assert.Equal(WindowsDetectionConfidence.NotAWindowsInstallation, vm.ActiveTargetConfidence);
+        Assert.False(vm.HasValidTargetSelected);
+        Assert.Contains("does not contain System32", vm.TargetValidationMessage);
+    }
+
+    [Fact]
     public void SearchAndFilters_SupportNameInfHardwareIdAndFacets()
     {
         var vm = CreateViewModel();
@@ -189,12 +444,10 @@ public sealed class DriversWorkspaceViewModelTests
         Assert.Equal(3, vm.FilteredDriversCount);
         Assert.True(vm.IsSourceFilterEnabled);
 
-        // Search by Hardware ID
         vm.SearchText = "VEN_10EC";
         Assert.Single(vm.FilteredDrivers);
         Assert.Equal("oem18.inf", vm.FilteredDrivers[0].InfName);
 
-        // Search by INF Name
         vm.SearchText = "oem44.inf";
         Assert.Single(vm.FilteredDrivers);
         Assert.Equal("Qualcomm", vm.FilteredDrivers[0].Manufacturer);
@@ -230,7 +483,6 @@ public sealed class DriversWorkspaceViewModelTests
         Assert.True(vm.IsFailedFilterActive);
         Assert.Single(vm.FilteredDrivers);
 
-        // Clicking active stat card again resets back to All
         vm.FilterByStatisticCommand.Execute("FailedAnalysis");
         Assert.Equal(DriverAnalysisStatus.All, vm.SelectedStatus);
         Assert.True(vm.IsTotalFilterActive);
@@ -271,7 +523,7 @@ public sealed class DriversWorkspaceViewModelTests
     }
 
     [Fact]
-    public void ExtractionOptions_AndBrowseWindows_UpdateStateAndActivityLog()
+    public async Task ExtractionOptions_AndBrowseWindows_UpdateStateAndActivityLog()
     {
         var clipboard = new StubClipboardService();
         var tempLogFile = Path.Combine(Path.GetTempPath(), $"itshop-log-test-{Guid.NewGuid():N}.log");
@@ -284,10 +536,10 @@ public sealed class DriversWorkspaceViewModelTests
                 saveLogPath: tempLogFile,
                 clipboard: clipboard);
 
-            vm.BrowseWindowsPathCommand.Execute(null);
+            await vm.ValidateAndSelectManualFolderAsync(@"D:\Windows");
             Assert.True(vm.IsOfflineModeSelected);
             Assert.Equal(@"D:\Windows", vm.SelectedWindowsPath);
-            Assert.Equal("D:", vm.SelectedWindowsPartition);
+            Assert.Equal("Drive (D:)", vm.SelectedWindowsPartition);
 
             Assert.True(vm.PreservePackageStructure);
             Assert.True(vm.VerifyExtractedFiles);

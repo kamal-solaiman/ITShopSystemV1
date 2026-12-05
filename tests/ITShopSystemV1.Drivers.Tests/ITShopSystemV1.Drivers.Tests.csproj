@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\ITShopSystemV1.Core\ITShopSystemV1.Core.csproj" />
+    <ProjectReference Include="..\..\src\ITShopSystemV1.Infrastructure\ITShopSystemV1.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\ITShopSystemV1.Modules.Drivers\ITShopSystemV1.Modules.Drivers.csproj" />
   </ItemGroup>
 </Project>
