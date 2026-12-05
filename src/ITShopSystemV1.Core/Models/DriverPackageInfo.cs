@@ -29,6 +29,7 @@ public sealed record DriverPackageInfo
     public bool IsInbox { get; init; }
     public bool IsPublishedOem => !string.IsNullOrWhiteSpace(PublishedInfName);
     public IReadOnlyList<string> HardwareIds { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> DeviceDescriptions { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> IncludedFiles { get; init; } = Array.Empty<string>();
     public DriverPackageStatus Status { get; init; } = DriverPackageStatus.Analyzed;
     public string StatusReason { get; init; } = string.Empty;

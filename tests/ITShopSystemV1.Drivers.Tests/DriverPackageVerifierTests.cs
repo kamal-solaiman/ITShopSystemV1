@@ -46,7 +46,7 @@ public sealed class DriverPackageVerifierTests : IDisposable
             var d = Path.Combine(dstDir, name);
             File.WriteAllBytes(s, bytes);
             File.WriteAllBytes(d, bytes);
-            expectations.Add(new ExtractedFileExpectation(s, d, bytes.Length));
+            expectations.Add(new ExtractedFileExpectation(s, d, name, bytes.Length));
         }
 
         var result = await _verifier.VerifyAsync(expectations, expectCatalogFile: true, verifySha256: true);
@@ -56,6 +56,8 @@ public sealed class DriverPackageVerifierTests : IDisposable
         Assert.True(result.VerifiedCatPresent);
         Assert.Equal(1, result.VerifiedSysCount);
         Assert.True(result.Sha256Verified);
+        Assert.Equal(3, result.FileHashes.Count);
+        Assert.All(result.FileHashes, h => Assert.False(string.IsNullOrWhiteSpace(h.Sha256)));
     }
 
     [Fact]
@@ -72,7 +74,7 @@ public sealed class DriverPackageVerifierTests : IDisposable
         File.WriteAllBytes(dstInf, [1, 2, 3, 9]);
 
         var result = await _verifier.VerifyAsync(
-            [new ExtractedFileExpectation(srcInf, dstInf, 4)],
+            [new ExtractedFileExpectation(srcInf, dstInf, "test.inf", 4)],
             expectCatalogFile: false,
             verifySha256: true);
 
@@ -94,7 +96,7 @@ public sealed class DriverPackageVerifierTests : IDisposable
         File.WriteAllBytes(dstInf, [1, 2, 3]);
 
         var result = await _verifier.VerifyAsync(
-            [new ExtractedFileExpectation(srcInf, dstInf, 3)],
+            [new ExtractedFileExpectation(srcInf, dstInf, "test.inf", 3)],
             expectCatalogFile: true,
             verifySha256: false);
 

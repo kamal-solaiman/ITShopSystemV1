@@ -69,6 +69,10 @@ public sealed class DriverScanningServiceTests : IDisposable
                 ErrorMessage = "No SYSTEM hive in test layout"
             };
         }
+
+        public OfflineMachineIdentityResult ReadSystemMachineIdentity(
+            string systemHivePath,
+            CancellationToken cancellationToken = default) => new() { HiveParsed = false };
     }
 
     private sealed class StubSignatureInspector : IDriverSignatureInspector

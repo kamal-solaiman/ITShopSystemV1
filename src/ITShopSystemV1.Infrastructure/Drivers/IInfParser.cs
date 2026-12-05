@@ -20,6 +20,7 @@ public sealed record ParsedInfMetadata
     public string ArchitectureHint { get; init; } = string.Empty;
     public IReadOnlyList<string> SupportedArchitectures { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> HardwareIds { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> DeviceDescriptions { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> ReferencedFiles { get; init; } = Array.Empty<string>();
     public bool HasWindowsNtSignature { get; init; }
 }

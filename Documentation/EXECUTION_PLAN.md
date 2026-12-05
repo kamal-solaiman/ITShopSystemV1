@@ -27,12 +27,13 @@
 - [x] Phase 4 unit & ViewModel integration tests in `ITShopSystemV1.Drivers.Tests`.
 - [ ] **Pending Environment Verification:** Run `dotnet build`, `dotnet test`, and test live/offline driver scanning on Windows with `.NET 10 SDK`.
 
-## Phase 5 — Driver Extraction & Verification (Implemented — Pending Windows Build/UI Verification)
-- [x] Implement `IDriverExtractionService` / `DriverExtractionService` supporting `All`, `Selected`, and `ByCategory` extraction into `<Destination>\<Manufacturer>\<Category>\<Package_Folder>\` (or flat package folder layout).
-- [x] Strictly isolate Online (`WindowsOnlinePackageResolver`) vs. Offline/Manual workflows while keeping source Windows volumes read-only.
-- [x] Verify extracted package completeness (`DriverPackageVerifier`: `.inf`, `.cat`, `.sys`, byte sizes, and streaming SHA-256 hashes), destination disk space, conflict confirmation, and cancellation cleanup.
-- [x] Integrate Section F UI controls (`Extract Selected`, `Extract All`, `Extract Category`, `Cancel Extraction`, `Open Backup Folder`, live counts, and overwrite confirmation) in `DriversWorkspaceViewModel` & `DriversWorkspaceView.xaml`.
-- [x] Add Phase 5 unit & ViewModel tests (`DriverPackageVerifierTests`, `DriverExtractionServiceTests`, `DriversWorkspaceViewModelTests`).
+## Phase 5 — Driver Extraction & Verification + Intelligent Organization Refinement (Implemented — Pending Windows Build/UI Verification)
+- [x] Implement `IDriverExtractionService` / `DriverExtractionService` supporting `All`, `Selected`, and `ByCategory` extraction into `<Destination>\<Computer_Model>\<NN - Category>\<Package_Folder>\` (`01 - Display` .. `16 - Other` via `DriverBackupCategoryMapper`) plus `<Computer_Model>\Backup_Info\Manifest.json` (`JsonBackupManifestWriter`).
+- [x] Implement `IMachineModelResolver` / `MachineModelResolver` strictly isolating Online (`HKLM\HARDWARE\DESCRIPTION\System\BIOS`) vs. Offline/Manual (`Windows\System32\Config\SYSTEM` `SystemInformation`/`ComputerName`) identification without fabricating motherboard/model strings or leaking host OS identity.
+- [x] Refine `DriverClassificationService` (adding `Volume` and `Processor`, routing touchpads to `Mouse`, keyboards to `Keyboard`, preserving multi-device `DeviceDescriptions`) and enforce package-level deduplication + multi-device association merging in `Manifest.json`.
+- [x] Verify extracted package completeness (`DriverPackageVerifier`: `.inf`, `.cat`, `.sys`, byte sizes, and streaming SHA-256 `FileHashes`), destination disk space, conflict confirmation, and incremental manifest preservation across runs.
+- [x] Integrate Section F UI controls (`Extract Selected`, `Extract All`, `Extract Category`, `Cancel Extraction`, `Open Backup Folder`, category breakdown chips, verified/incomplete/deduped counts, backup root path, and overwrite confirmation) in `DriversWorkspaceViewModel` & `DriversWorkspaceView.xaml`.
+- [x] Add Phase 5 + Refinement unit & ViewModel tests (`DriverPackageVerifierTests`, `DriverExtractionServiceTests`, `DriverClassificationServiceTests`, `MachineModelResolverTests`, `DriversWorkspaceViewModelTests`).
 - [ ] **Pending Environment Verification:** Run `dotnet build`, `dotnet test`, and test live/offline extraction on Windows 10/11 and WinPE with `.NET 10 SDK`.
 
 ## Phase 6 — Reporting

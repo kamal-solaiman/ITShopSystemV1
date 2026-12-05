@@ -1,5 +1,6 @@
 using System.IO;
 using System.Security.Cryptography;
+using ITShopSystemV1.Core.Models;
 
 namespace ITShopSystemV1.Infrastructure.Drivers;
 
@@ -29,6 +30,7 @@ public sealed class DriverPackageVerifier : IPackageIntegrityVerifier
         var infPresent = false;
         var catPresent = false;
         var sysCount = 0;
+        var hashes = new List<ExtractedFileHashInfo>(files.Count);
 
         foreach (var file in files)
         {
@@ -59,6 +61,7 @@ public sealed class DriverPackageVerifier : IPackageIntegrityVerifier
                 };
             }
 
+            string sha256Hex;
             if (verifySha256)
             {
                 var sourceHash = await ComputeSha256Async(file.SourceFilePath, cancellationToken).ConfigureAwait(false);
@@ -76,7 +79,21 @@ public sealed class DriverPackageVerifier : IPackageIntegrityVerifier
                         FailureReason = $"SHA-256 hash mismatch for '{Path.GetFileName(file.DestinationFilePath)}'."
                     };
                 }
+
+                sha256Hex = Convert.ToHexString(destHash);
             }
+            else
+            {
+                var destHash = await ComputeSha256Async(file.DestinationFilePath, cancellationToken).ConfigureAwait(false);
+                sha256Hex = Convert.ToHexString(destHash);
+            }
+
+            hashes.Add(new ExtractedFileHashInfo
+            {
+                RelativePath = file.RelativePath,
+                SizeBytes = destInfo.Length,
+                Sha256 = sha256Hex
+            });
 
             if (file.DestinationFilePath.EndsWith(".inf", StringComparison.OrdinalIgnoreCase))
             {
@@ -101,6 +118,7 @@ public sealed class DriverPackageVerifier : IPackageIntegrityVerifier
                 VerifiedCatPresent = catPresent,
                 VerifiedSysCount = sysCount,
                 Sha256Verified = verifySha256,
+                FileHashes = hashes,
                 FailureReason = "Extracted package is missing its required .inf setup file."
             };
         }
@@ -114,6 +132,7 @@ public sealed class DriverPackageVerifier : IPackageIntegrityVerifier
                 VerifiedCatPresent = false,
                 VerifiedSysCount = sysCount,
                 Sha256Verified = verifySha256,
+                FileHashes = hashes,
                 FailureReason = "Extracted package is missing its expected .cat catalog signature file."
             };
         }
@@ -124,7 +143,8 @@ public sealed class DriverPackageVerifier : IPackageIntegrityVerifier
             VerifiedInfPresent = infPresent,
             VerifiedCatPresent = catPresent,
             VerifiedSysCount = sysCount,
-            Sha256Verified = verifySha256
+            Sha256Verified = verifySha256,
+            FileHashes = hashes
         };
     }
 

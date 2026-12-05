@@ -32,6 +32,20 @@ public sealed record OfflineDriverDatabaseResult
 }
 
 /// <summary>
+/// Read-only hardware/machine identity metadata extracted from an offline SYSTEM hive.
+/// </summary>
+public sealed record OfflineMachineIdentityResult
+{
+    public bool HiveParsed { get; init; }
+    public string SystemManufacturer { get; init; } = string.Empty;
+    public string SystemProductName { get; init; } = string.Empty;
+    public string BaseBoardManufacturer { get; init; } = string.Empty;
+    public string BaseBoardProduct { get; init; } = string.Empty;
+    public string ComputerName { get; init; } = string.Empty;
+    public string ErrorMessage { get; init; } = string.Empty;
+}
+
+/// <summary>
 /// Reads metadata from offline Windows registry hives strictly read-only without loading hives into the live registry.
 /// </summary>
 public interface IOfflineRegistryReader
@@ -41,6 +55,10 @@ public interface IOfflineRegistryReader
         CancellationToken cancellationToken = default);
 
     OfflineDriverDatabaseResult ReadSystemDriverInfMappings(
+        string systemHivePath,
+        CancellationToken cancellationToken = default);
+
+    OfflineMachineIdentityResult ReadSystemMachineIdentity(
         string systemHivePath,
         CancellationToken cancellationToken = default);
 }

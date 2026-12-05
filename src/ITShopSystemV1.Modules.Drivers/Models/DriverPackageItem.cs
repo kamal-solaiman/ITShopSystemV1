@@ -32,6 +32,7 @@ public sealed class DriverPackageItem : ObservableObject
     public string CatalogFile { get; init; } = string.Empty;
     public string DigitalSignature { get; init; } = "Not Detected";
     public IReadOnlyList<string> HardwareIds { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> DeviceDescriptions { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> IncludedFiles { get; init; } = Array.Empty<string>();
     public DriverAnalysisStatus Status { get; init; }
     public string StatusReason { get; init; } = string.Empty;
@@ -125,6 +126,7 @@ public sealed class DriverPackageItem : ObservableObject
             CatalogFile = info.CatalogFile,
             DigitalSignature = info.DigitalSignature,
             HardwareIds = info.HardwareIds,
+            DeviceDescriptions = info.DeviceDescriptions,
             IncludedFiles = info.IncludedFiles,
             Status = MapStatus(info.Status),
             StatusReason = info.StatusReason,
@@ -162,6 +164,7 @@ public sealed class DriverPackageItem : ObservableObject
             SizeBytes = SizeBytes,
             IsInbox = IsInbox,
             HardwareIds = HardwareIds,
+            DeviceDescriptions = DeviceDescriptions,
             IncludedFiles = IncludedFiles,
             Status = MapToCoreStatus(Status),
             StatusReason = StatusReason
@@ -185,6 +188,8 @@ public sealed class DriverPackageItem : ObservableObject
         DriverCategory.Monitor => DriverPackageCategory.Monitor,
         DriverCategory.System => DriverPackageCategory.System,
         DriverCategory.Firmware => DriverPackageCategory.Firmware,
+        DriverCategory.Volume => DriverPackageCategory.Volume,
+        DriverCategory.Processor => DriverPackageCategory.Processor,
         _ => DriverPackageCategory.Other
     };
 
@@ -214,6 +219,8 @@ public sealed class DriverPackageItem : ObservableObject
         DriverPackageCategory.Monitor => DriverCategory.Monitor,
         DriverPackageCategory.System => DriverCategory.System,
         DriverPackageCategory.Firmware => DriverCategory.Firmware,
+        DriverPackageCategory.Volume => DriverCategory.Volume,
+        DriverPackageCategory.Processor => DriverCategory.Processor,
         _ => DriverCategory.Other
     };
 

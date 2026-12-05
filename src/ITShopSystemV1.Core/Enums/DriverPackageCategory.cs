@@ -21,5 +21,7 @@ public enum DriverPackageCategory
     Monitor = 13,
     System = 14,
     Firmware = 15,
-    Other = 16
+    Other = 16,
+    Volume = 17,
+    Processor = 18
 }
