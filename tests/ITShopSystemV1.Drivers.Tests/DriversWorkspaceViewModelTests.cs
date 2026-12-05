@@ -997,7 +997,7 @@ public sealed class DriversWorkspaceViewModelTests
                 DestinationRoot = req.DestinationRoot,
                 BackupRootPath = Path.Combine(req.DestinationRoot, "ThinkPad_X1"),
                 ManifestPath = Path.Combine(req.DestinationRoot, "ThinkPad_X1", "Backup_Info", "Manifest.json"),
-                ComputerModelFolder = "ThinkPad_X1",
+                ComputerModelName = "ThinkPad_X1",
                 TotalRequested = 4,
                 UniquePackagesCount = 3,
                 DuplicatePackagesAvoided = 1,

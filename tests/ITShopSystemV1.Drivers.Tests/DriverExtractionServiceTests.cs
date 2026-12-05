@@ -241,10 +241,10 @@ public sealed class DriverExtractionServiceTests : IDisposable
 
         // Only folders for extracted categories + Backup_Info should exist
         var topLevelDirs = Directory.GetDirectories(Path.Combine(destDir, "ASUS_ROG_STRIX_G15"))
-            .Select(Path.GetFileName)
+            .Select(d => Path.GetFileName(d) ?? string.Empty)
             .OrderBy(n => n)
             .ToArray();
-        Assert.Equal(["01 - Display", "02 - Net", "03 - Audio", "Backup_Info"], topLevelDirs);
+        Assert.Equal<string>(["01 - Display", "02 - Net", "03 - Audio", "Backup_Info"], topLevelDirs);
 
         // Confirm source Windows directory remained 100% unchanged
         Assert.Equal(sourceSnapshot, SnapshotDirectory(winDir));
@@ -339,7 +339,7 @@ public sealed class DriverExtractionServiceTests : IDisposable
 
         Assert.Equal(0, onlineResolver.CallCount);
         Assert.False(result.IsOnlineTarget);
-        Assert.Equal("Offline_Windows", result.ComputerModelFolder);
+        Assert.Equal("Offline_Windows", result.ComputerModelName);
         Assert.Equal(OperationStatus.Success, result.Status);
         Assert.Equal(4, result.SucceededCount);
         Assert.True(File.Exists(Path.Combine(destDir, "Offline_Windows", "06 - System", "oem55", "offline55.sys")));
@@ -493,9 +493,11 @@ public sealed class DriverExtractionServiceTests : IDisposable
             Status = DriverPackageStatus.Extractable
         };
 
-        var primaryDisplay = packages[0];
-        primaryDisplay.HardwareIds = ["PCI\\VEN_10DE&DEV_2520"];
-        primaryDisplay.DeviceDescriptions = ["NVIDIA GeForce RTX 3060 Laptop GPU"];
+        var primaryDisplay = packages[0] with
+        {
+            HardwareIds = ["PCI\\VEN_10DE&DEV_2520"],
+            DeviceDescriptions = ["NVIDIA GeForce RTX 3060 Laptop GPU"]
+        };
 
         var destDir = Path.Combine(_rootDir, "ExportDedup");
         var service = CreateService();
@@ -534,7 +536,7 @@ public sealed class DriverExtractionServiceTests : IDisposable
         // Verify SHA-256 recorded in Manifest.json matches actual extracted file on disk
         foreach (var hashInfo in entry.FileHashes)
         {
-            var extractedFile = Path.Combine(result.BackupRootPath, entry.RelativeBackupPath, hashInfo.RelativePath);
+            var extractedFile = Path.Combine(result.BackupRootPath, entry.PackageDirectory, hashInfo.RelativePath);
             Assert.True(File.Exists(extractedFile));
             var actualSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(extractedFile)));
             Assert.Equal(actualSha256, hashInfo.Sha256);

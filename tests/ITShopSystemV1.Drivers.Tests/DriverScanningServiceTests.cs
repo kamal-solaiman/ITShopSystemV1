@@ -101,8 +101,7 @@ public sealed class DriverScanningServiceTests : IDisposable
     {
         public PeBinaryMetadata ReadMetadata(string filePath) => new()
         {
-            Architecture = "x64",
-            IsValidPe = true
+            Architecture = "x64"
         };
     }
 
@@ -126,7 +125,7 @@ public sealed class DriverScanningServiceTests : IDisposable
         Id = isCurrent ? "current" : "offline",
         IsCurrentWindows = isCurrent,
         IsManualSelection = isManual,
-        Confidence = isUsable ? WindowsDetectionConfidence.ValidInstallation : WindowsDetectionConfidence.InvalidOrInaccessible,
+        Confidence = isUsable ? WindowsDetectionConfidence.ValidInstallation : WindowsDetectionConfidence.NotAWindowsInstallation,
         ConfidenceReason = isUsable ? "Valid Windows layout." : "Target directory does not exist.",
         SystemInfo = new WindowsSystemInformation
         {
