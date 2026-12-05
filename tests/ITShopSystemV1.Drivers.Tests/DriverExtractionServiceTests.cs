@@ -73,21 +73,16 @@ public sealed class DriverExtractionServiceTests : IDisposable
 
     private sealed class StubMachineModelResolver(string? onlineModel = null, string? offlineModel = null) : IMachineModelResolver
     {
-        public ResolvedMachineIdentity Resolve(WindowsInstallation target, string? overrideModel = null)
+        public string ResolveComputerModelFolderName(WindowsInstallation target, string? overrideModel = null)
         {
             if (!string.IsNullOrWhiteSpace(overrideModel))
             {
-                return new ResolvedMachineIdentity(overrideModel, overrideModel, "Explicit Override", null);
+                return overrideModel;
             }
 
-            if (target.IsCurrentWindows)
-            {
-                var model = onlineModel ?? "ASUS_ROG_STRIX_G15";
-                return new ResolvedMachineIdentity(model, model, "Online BIOS/System", null);
-            }
-
-            var offline = offlineModel ?? "Offline_Windows";
-            return new ResolvedMachineIdentity(offline, offline, "Offline Fallback", null);
+            return target.IsCurrentWindows
+                ? (onlineModel ?? "ASUS_ROG_STRIX_G15")
+                : (offlineModel ?? "Offline_Windows");
         }
     }
 
