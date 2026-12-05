@@ -12,9 +12,9 @@ using ITShopSystemV1.Modules.Drivers.Models;
 namespace ITShopSystemV1.Modules.Drivers.ViewModels;
 
 /// <summary>
-/// ViewModel driving the Phase 2 Drivers Management UI workspace.
-/// Coordinates Windows target selection, UI preview data, search/multi-filter state,
-/// DataGrid selection, extraction target settings, and the Activity Log.
+/// ViewModel driving the refined Drivers Management workspace.
+/// Coordinates target selection, scan status, clickable statistics, multi-facet filtering,
+/// package selection, details inspection, extraction options, and the collapsible Activity Log.
 /// </summary>
 public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableViewModel
 {
@@ -22,45 +22,54 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private readonly IEnvironmentInfoService _environmentInfoService;
     private readonly IFolderPickerService _folderPickerService;
     private readonly IFolderLauncherService _folderLauncherService;
-    private readonly IDriverPreviewDataProvider _previewDataProvider;
+    private readonly ISaveFilePickerService _saveFilePickerService;
+    private readonly IClipboardService _clipboardService;
 
-    private EnvironmentInfo? _environmentInfo;
+    private EnvironmentInfo _environmentInfo;
     private DriverScanMode _selectedScanMode = DriverScanMode.CurrentWindows;
     private StoragePartitionItem? _selectedPartition;
     private WindowsInstallationItem? _selectedInstallation;
     private string _manualWindowsPath = string.Empty;
 
     private double _scanProgress;
-    private string _scanStatusText = "Idle — Scan engine scheduled for Phase 4";
-    private string _currentOperationText = "Phase 2 UI ready (no real scan active)";
+    private string _elapsedTimeText = "00:00:00";
+    private string _scanStatusText = "Not Started";
+    private string _currentOperationText = "Scanning engine scheduled for Phase 4";
 
     private string _searchText = string.Empty;
     private DriverCategory _selectedCategory = DriverCategory.All;
     private string _selectedManufacturer = DriverFilterCriteria.AllOption;
     private string _selectedArchitecture = DriverFilterCriteria.AllOption;
     private DriverAnalysisStatus _selectedStatus = DriverAnalysisStatus.All;
+    private string _selectedSource = DriverFilterCriteria.AllOption;
 
     private DriverPackageItem? _selectedDriver;
     private bool _isDetailsVisible = true;
     private bool _isStatisticsExpanded = true;
     private bool _isFiltersExpanded = true;
-    private bool _isPreviewDataLoaded;
+    private bool _isActivityLogExpanded = true;
     private bool _isUpdatingSelectionBatch;
+
     private string _destinationFolder;
+    private bool _preservePackageStructure = true;
+    private bool _verifyExtractedFiles = true;
 
     public DriversWorkspaceViewModel(
         IAppLogger logger,
         IEnvironmentInfoService environmentInfoService,
         IFolderPickerService folderPickerService,
         IFolderLauncherService folderLauncherService,
-        IDriverPreviewDataProvider previewDataProvider)
+        ISaveFilePickerService saveFilePickerService,
+        IClipboardService clipboardService)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _environmentInfoService = environmentInfoService ?? throw new ArgumentNullException(nameof(environmentInfoService));
         _folderPickerService = folderPickerService ?? throw new ArgumentNullException(nameof(folderPickerService));
         _folderLauncherService = folderLauncherService ?? throw new ArgumentNullException(nameof(folderLauncherService));
-        _previewDataProvider = previewDataProvider ?? throw new ArgumentNullException(nameof(previewDataProvider));
+        _saveFilePickerService = saveFilePickerService ?? throw new ArgumentNullException(nameof(saveFilePickerService));
+        _clipboardService = clipboardService ?? throw new ArgumentNullException(nameof(clipboardService));
 
+        _environmentInfo = _environmentInfoService.GetCurrentEnvironment();
         _destinationFolder = ResolveDefaultDestinationFolder();
 
         AvailablePartitions = new ObservableCollection<StoragePartitionItem>();
@@ -69,43 +78,49 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         FilteredDrivers = new ObservableCollection<DriverPackageItem>();
         ManufacturerOptions = new ObservableCollection<string> { DriverFilterCriteria.AllOption };
         ArchitectureOptions = new ObservableCollection<string> { DriverFilterCriteria.AllOption, "x64", "ARM64", "x86" };
+        SourceOptions = new ObservableCollection<string> { DriverFilterCriteria.AllOption };
         ActivityLogs = new ObservableCollection<ActivityLogEntry>();
 
         CategoryOptions = Enum.GetValues<DriverCategory>();
-        StatusOptions = Enum.GetValues<DriverAnalysisStatus>();
+        StatusOptions =
+        [
+            DriverAnalysisStatus.All,
+            DriverAnalysisStatus.Analyzed,
+            DriverAnalysisStatus.Extractable,
+            DriverAnalysisStatus.FailedAnalysis,
+            DriverAnalysisStatus.Skipped
+        ];
 
         BrowseWindowsPathCommand = new RelayCommand(BrowseWindowsPath);
         BrowseDestinationCommand = new RelayCommand(BrowseDestinationFolder);
-        OpenBackupFolderCommand = new RelayCommand(OpenBackupFolder);
+        OpenBackupFolderCommand = new RelayCommand(OpenBackupFolder, () => !string.IsNullOrWhiteSpace(DestinationFolder));
 
-        // Engine-dependent commands remain disabled in Phase 2 until Phases 4 & 5.
+        // Engine-dependent actions remain disabled until Phases 4 & 5.
         StartScanCommand = new RelayCommand(() => { }, () => false);
         StopScanCommand = new RelayCommand(() => { }, () => false);
         ExtractAllCommand = new RelayCommand(() => { }, () => false);
         ExtractSelectedCommand = new RelayCommand(() => { }, () => false);
 
+        FilterByStatisticCommand = new RelayCommand(ApplyStatisticFilter);
         SelectAllCommand = new RelayCommand(SelectAllFiltered, () => FilteredDrivers.Count > 0);
         DeselectAllCommand = new RelayCommand(DeselectAllFiltered, () => FilteredDrivers.Count > 0);
         ClearFiltersCommand = new RelayCommand(ClearFilters);
         ToggleDetailsCommand = new RelayCommand(() => IsDetailsVisible = !IsDetailsVisible);
         ToggleStatisticsCommand = new RelayCommand(() => IsStatisticsExpanded = !IsStatisticsExpanded);
         ToggleFiltersCommand = new RelayCommand(() => IsFiltersExpanded = !IsFiltersExpanded);
-        LoadPreviewDataCommand = new RelayCommand(LoadPreviewData, () => !IsPreviewDataLoaded);
-        ClearPreviewDataCommand = new RelayCommand(ClearPreviewData, () => IsPreviewDataLoaded);
-        ClearActivityLogCommand = new RelayCommand(() => ActivityLogs.Clear());
+        ToggleActivityLogCommand = new RelayCommand(() => IsActivityLogExpanded = !IsActivityLogExpanded);
 
-        InitializeTargetPlaceholders();
-        LoadPreviewData();
+        SaveLogCommand = new RelayCommand(SaveActivityLog, () => ActivityLogs.Count > 0);
+        CopyLogCommand = new RelayCommand(CopyActivityLog, () => ActivityLogs.Count > 0);
+        ClearActivityLogCommand = new RelayCommand(ClearActivityLog, () => ActivityLogs.Count > 0);
+
+        InitializeOfflinePlaceholders();
     }
 
     public string Title => "Drivers Management";
-    public string Subtitle => "Inspect, filter, and prepare Windows driver backups (Phase 2 UI)";
+    public string Subtitle => "Inspect, filter, and prepare Windows driver package backups";
 
-    public string RuntimeSummary => _environmentInfo is null
-        ? "Inspecting host environment..."
-        : $"{_environmentInfo.Mode} | {_environmentInfo.OperatingSystemDescription} ({_environmentInfo.Architecture}) | Elevated: {(_environmentInfo.IsElevated ? "Yes" : "No")}";
-
-    // Section A: Windows Selection
+    // Section A: Windows Target Selection
     public DriverScanMode SelectedScanMode
     {
         get => _selectedScanMode;
@@ -113,15 +128,18 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         {
             if (SetProperty(ref _selectedScanMode, value))
             {
+                OnPropertyChanged(nameof(IsCurrentWindowsMode));
                 OnPropertyChanged(nameof(IsOfflineModeSelected));
+                NotifySelectedTargetProperties();
                 AddActivityLog(
                     ActivityLogLevel.Info,
-                    "Target",
-                    $"Target mode switched to {(value == DriverScanMode.CurrentWindows ? "Current Windows" : "Offline Windows")} (detection engine scheduled for Phase 3).");
+                    "Target Selection",
+                    $"Target mode set to {(value == DriverScanMode.CurrentWindows ? "Current Windows" : "Offline Windows")}.");
             }
         }
     }
 
+    public bool IsCurrentWindowsMode => SelectedScanMode == DriverScanMode.CurrentWindows;
     public bool IsOfflineModeSelected => SelectedScanMode == DriverScanMode.OfflineWindows;
 
     public ObservableCollection<StoragePartitionItem> AvailablePartitions { get; }
@@ -140,7 +158,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         {
             if (SetProperty(ref _selectedInstallation, value))
             {
-                NotifySelectedInstallationProperties();
+                NotifySelectedTargetProperties();
             }
         }
     }
@@ -151,18 +169,57 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         set => SetProperty(ref _manualWindowsPath, value);
     }
 
-    public string SelectedWindowsEdition => SelectedInstallation?.WindowsEdition ?? "Pending Detection (Phase 3)";
-    public string SelectedWindowsVersion => SelectedInstallation?.Version ?? "—";
-    public string SelectedWindowsBuild => SelectedInstallation?.Build ?? "—";
-    public string SelectedWindowsArchitecture => SelectedInstallation?.Architecture ?? "—";
-    public string SelectedWindowsPartition => SelectedInstallation?.Partition ?? "—";
-    public string SelectedWindowsPath => SelectedInstallation?.WindowsPath ?? "—";
+    public string HostRuntimeModeText => _environmentInfo.IsWinPE ? "WinPE" : _environmentInfo.Mode.ToString();
+    public string HostPrivilegeText => _environmentInfo.IsElevated ? "Administrator" : "Standard User";
+    public string HostOperatingSystemText => _environmentInfo.OperatingSystemDescription;
+    public string HostArchitectureText => _environmentInfo.Architecture;
+
+    public string SelectedWindowsEdition => IsCurrentWindowsMode
+        ? _environmentInfo.OperatingSystemDescription
+        : (SelectedInstallation?.WindowsEdition ?? "Pending Detection");
+
+    public string SelectedWindowsVersion => IsCurrentWindowsMode
+        ? "Pending Detection"
+        : (SelectedInstallation?.Version ?? "Not Detected");
+
+    public string SelectedWindowsBuild => IsCurrentWindowsMode
+        ? "Pending Detection"
+        : (SelectedInstallation?.Build ?? "Not Detected");
+
+    public string SelectedWindowsArchitecture => IsCurrentWindowsMode
+        ? _environmentInfo.Architecture
+        : (SelectedInstallation?.Architecture ?? "Not Detected");
+
+    public string SelectedWindowsPartition
+    {
+        get
+        {
+            if (!IsCurrentWindowsMode)
+            {
+                return SelectedInstallation?.Partition ?? "Not Detected";
+            }
+
+            var currentPath = ResolveCurrentWindowsDirectory();
+            var root = Path.GetPathRoot(currentPath)?.TrimEnd('\\');
+            return string.IsNullOrWhiteSpace(root) ? "Not Detected" : root;
+        }
+    }
+
+    public string SelectedWindowsPath => IsCurrentWindowsMode
+        ? ResolveCurrentWindowsDirectory()
+        : (SelectedInstallation?.WindowsPath ?? "Not Detected");
 
     // Section B: Scan Controls
     public double ScanProgress
     {
         get => _scanProgress;
         private set => SetProperty(ref _scanProgress, value);
+    }
+
+    public string ElapsedTimeText
+    {
+        get => _elapsedTimeText;
+        private set => SetProperty(ref _elapsedTimeText, value);
     }
 
     public string ScanStatusText
@@ -177,7 +234,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         private set => SetProperty(ref _currentOperationText, value);
     }
 
-    // Section C: Driver Statistics
+    // Section C: Driver Statistics (Clickable Filters)
     public int TotalDriversCount => AllDrivers.Count;
     public int AnalyzedDriversCount => AllDrivers.Count(d => d.Status is DriverAnalysisStatus.Analyzed or DriverAnalysisStatus.Extractable);
     public int ExtractableDriversCount => AllDrivers.Count(d => d.Status == DriverAnalysisStatus.Extractable);
@@ -185,11 +242,18 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public int SelectedDriversCount => AllDrivers.Count(d => d.IsSelected);
     public int FilteredDriversCount => FilteredDrivers.Count;
 
+    public bool IsTotalFilterActive => SelectedStatus == DriverAnalysisStatus.All;
+    public bool IsAnalyzedFilterActive => SelectedStatus == DriverAnalysisStatus.Analyzed;
+    public bool IsExtractableFilterActive => SelectedStatus == DriverAnalysisStatus.Extractable;
+    public bool IsFailedFilterActive => SelectedStatus == DriverAnalysisStatus.FailedAnalysis;
+
     // Section D: Search & Filters
     public IReadOnlyList<DriverCategory> CategoryOptions { get; }
     public IReadOnlyList<DriverAnalysisStatus> StatusOptions { get; }
     public ObservableCollection<string> ManufacturerOptions { get; }
     public ObservableCollection<string> ArchitectureOptions { get; }
+    public ObservableCollection<string> SourceOptions { get; }
+    public bool IsSourceFilterEnabled => SourceOptions.Count > 1;
 
     public string SearchText
     {
@@ -246,6 +310,19 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         {
             if (SetProperty(ref _selectedStatus, value))
             {
+                NotifyStatisticFilterFlags();
+                ApplyFilters();
+            }
+        }
+    }
+
+    public string SelectedSource
+    {
+        get => _selectedSource;
+        set
+        {
+            if (SetProperty(ref _selectedSource, value))
+            {
                 ApplyFilters();
             }
         }
@@ -264,8 +341,16 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public bool IsDetailsVisible
     {
         get => _isDetailsVisible;
-        set => SetProperty(ref _isDetailsVisible, value);
+        set
+        {
+            if (SetProperty(ref _isDetailsVisible, value))
+            {
+                OnPropertyChanged(nameof(DetailsToggleButtonText));
+            }
+        }
     }
+
+    public string DetailsToggleButtonText => IsDetailsVisible ? "Hide Details" : "Show Details";
 
     public bool IsStatisticsExpanded
     {
@@ -279,17 +364,10 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         set => SetProperty(ref _isFiltersExpanded, value);
     }
 
-    public bool IsPreviewDataLoaded
+    public bool IsActivityLogExpanded
     {
-        get => _isPreviewDataLoaded;
-        private set
-        {
-            if (SetProperty(ref _isPreviewDataLoaded, value))
-            {
-                LoadPreviewDataCommand.RaiseCanExecuteChanged();
-                ClearPreviewDataCommand.RaiseCanExecuteChanged();
-            }
-        }
+        get => _isActivityLogExpanded;
+        set => SetProperty(ref _isActivityLogExpanded, value);
     }
 
     public bool IsAllFilteredSelected
@@ -308,11 +386,66 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         }
     }
 
+    public bool HasActiveFilters =>
+        !string.IsNullOrWhiteSpace(SearchText) ||
+        SelectedCategory != DriverCategory.All ||
+        !string.Equals(SelectedManufacturer, DriverFilterCriteria.AllOption, StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(SelectedArchitecture, DriverFilterCriteria.AllOption, StringComparison.OrdinalIgnoreCase) ||
+        SelectedStatus != DriverAnalysisStatus.All ||
+        !string.Equals(SelectedSource, DriverFilterCriteria.AllOption, StringComparison.OrdinalIgnoreCase);
+
+    public string EmptyTableTitle => AllDrivers.Count == 0
+        ? "No Driver Packages Loaded"
+        : "No Matching Driver Packages";
+
+    public string EmptyTableMessage => AllDrivers.Count == 0
+        ? "Driver discovery and INF scanning will be enabled in Phase 4. Select a Windows target above to prepare your workspace."
+        : "No driver packages match the active search or filter criteria. Adjust filters or click Reset.";
+
     // Section F: Extraction Controls
     public string DestinationFolder
     {
         get => _destinationFolder;
-        set => SetProperty(ref _destinationFolder, value);
+        set
+        {
+            if (SetProperty(ref _destinationFolder, value))
+            {
+                OpenBackupFolderCommand.RaiseCanExecuteChanged();
+                OnPropertyChanged(nameof(BackupStructurePreview));
+            }
+        }
+    }
+
+    public bool PreservePackageStructure
+    {
+        get => _preservePackageStructure;
+        set
+        {
+            if (SetProperty(ref _preservePackageStructure, value))
+            {
+                OnPropertyChanged(nameof(BackupStructurePreview));
+            }
+        }
+    }
+
+    public bool VerifyExtractedFiles
+    {
+        get => _verifyExtractedFiles;
+        set => SetProperty(ref _verifyExtractedFiles, value);
+    }
+
+    public string BackupStructurePreview
+    {
+        get
+        {
+            var basePath = string.IsNullOrWhiteSpace(DestinationFolder)
+                ? "<Destination>"
+                : DestinationFolder.TrimEnd('\\');
+
+            return PreservePackageStructure
+                ? $@"{basePath}\<Manufacturer>\<Category>\<Package_Folder>\"
+                : $@"{basePath}\<Package_Folder>\";
+        }
     }
 
     // Section G: Activity Log
@@ -326,40 +459,89 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public RelayCommand StopScanCommand { get; }
     public RelayCommand ExtractAllCommand { get; }
     public RelayCommand ExtractSelectedCommand { get; }
+    public RelayCommand FilterByStatisticCommand { get; }
     public RelayCommand SelectAllCommand { get; }
     public RelayCommand DeselectAllCommand { get; }
     public RelayCommand ClearFiltersCommand { get; }
     public RelayCommand ToggleDetailsCommand { get; }
     public RelayCommand ToggleStatisticsCommand { get; }
     public RelayCommand ToggleFiltersCommand { get; }
-    public RelayCommand LoadPreviewDataCommand { get; }
-    public RelayCommand ClearPreviewDataCommand { get; }
+    public RelayCommand ToggleActivityLogCommand { get; }
+    public RelayCommand SaveLogCommand { get; }
+    public RelayCommand CopyLogCommand { get; }
     public RelayCommand ClearActivityLogCommand { get; }
 
     public Task OnNavigatedToAsync(object? parameter = null, CancellationToken cancellationToken = default)
     {
         _environmentInfo = _environmentInfoService.GetCurrentEnvironment();
-        OnPropertyChanged(nameof(RuntimeSummary));
-        _logger.Information("Navigated to Drivers Management UI in {Mode} mode.", _environmentInfo.Mode);
+        OnPropertyChanged(nameof(HostRuntimeModeText));
+        OnPropertyChanged(nameof(HostPrivilegeText));
+        OnPropertyChanged(nameof(HostOperatingSystemText));
+        OnPropertyChanged(nameof(HostArchitectureText));
+        NotifySelectedTargetProperties();
+
+        _logger.Information("Navigated to Drivers Management workspace in {Mode} mode.", _environmentInfo.Mode);
         return Task.CompletedTask;
     }
 
     public Task OnNavigatedFromAsync(CancellationToken cancellationToken = default)
     {
-        _logger.Debug("Navigating away from Drivers Management UI.");
+        _logger.Debug("Navigating away from Drivers Management workspace.");
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Populates the driver packages collection from an engine result or explicit UI test fixture.
+    /// </summary>
+    public void LoadPackages(IEnumerable<DriverPackageItem> packages)
+    {
+        ArgumentNullException.ThrowIfNull(packages);
+
+        DetachRowSelectionHandlers();
+        AllDrivers.Clear();
+
+        foreach (var package in packages)
+        {
+            package.PropertyChanged += OnDriverItemPropertyChanged;
+            AllDrivers.Add(package);
+        }
+
+        RebuildFacetOptions();
+        ApplyFilters();
+        NotifyStatistics();
+    }
+
+    public void ClearPackages()
+    {
+        DetachRowSelectionHandlers();
+        AllDrivers.Clear();
+        FilteredDrivers.Clear();
+        SelectedDriver = null;
+
+        RebuildFacetOptions();
+        NotifyStatistics();
+        NotifyEmptyStateProperties();
+        SelectAllCommand.RaiseCanExecuteChanged();
+        DeselectAllCommand.RaiseCanExecuteChanged();
+        OnPropertyChanged(nameof(IsAllFilteredSelected));
     }
 
     public void SelectAllFiltered()
     {
         SetFilteredSelection(true);
-        AddActivityLog(ActivityLogLevel.Info, "Selection", $"Selected {FilteredDrivers.Count} visible row(s).");
+        if (FilteredDrivers.Count > 0)
+        {
+            AddActivityLog(ActivityLogLevel.Info, "Selection", $"Selected {FilteredDrivers.Count} visible package(s).");
+        }
     }
 
     public void DeselectAllFiltered()
     {
         SetFilteredSelection(false);
-        AddActivityLog(ActivityLogLevel.Info, "Selection", "Cleared selection on visible rows.");
+        if (FilteredDrivers.Count > 0)
+        {
+            AddActivityLog(ActivityLogLevel.Info, "Selection", "Cleared selection on visible packages.");
+        }
     }
 
     public void ClearFilters()
@@ -369,62 +551,41 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         _selectedManufacturer = DriverFilterCriteria.AllOption;
         _selectedArchitecture = DriverFilterCriteria.AllOption;
         _selectedStatus = DriverAnalysisStatus.All;
+        _selectedSource = DriverFilterCriteria.AllOption;
 
         OnPropertyChanged(nameof(SearchText));
         OnPropertyChanged(nameof(SelectedCategory));
         OnPropertyChanged(nameof(SelectedManufacturer));
         OnPropertyChanged(nameof(SelectedArchitecture));
         OnPropertyChanged(nameof(SelectedStatus));
+        OnPropertyChanged(nameof(SelectedSource));
+        NotifyStatisticFilterFlags();
 
         ApplyFilters();
     }
 
-    public void LoadPreviewData()
+    private void ApplyStatisticFilter(object? parameter)
     {
-        DetachRowSelectionHandlers();
-        AllDrivers.Clear();
-
-        foreach (var item in _previewDataProvider.GetPreviewDriverPackages())
+        var key = parameter?.ToString();
+        var targetStatus = key switch
         {
-            item.PropertyChanged += OnDriverItemPropertyChanged;
-            AllDrivers.Add(item);
-        }
+            "Analyzed" => DriverAnalysisStatus.Analyzed,
+            "Extractable" => DriverAnalysisStatus.Extractable,
+            "FailedAnalysis" => DriverAnalysisStatus.FailedAnalysis,
+            _ => DriverAnalysisStatus.All
+        };
 
-        IsPreviewDataLoaded = true;
-        RebuildFacetOptions();
-        ApplyFilters();
-        SelectedDriver = FilteredDrivers.FirstOrDefault();
-        NotifyStatistics();
-
-        AddActivityLog(
-            ActivityLogLevel.Warning,
-            "UI Preview",
-            $"Loaded {AllDrivers.Count} UI preview records (sample layout data only — not detected system drivers).");
+        SelectedStatus = targetStatus == DriverAnalysisStatus.All
+            ? DriverAnalysisStatus.All
+            : (SelectedStatus == targetStatus ? DriverAnalysisStatus.All : targetStatus);
     }
 
-    public void ClearPreviewData()
-    {
-        DetachRowSelectionHandlers();
-        AllDrivers.Clear();
-        FilteredDrivers.Clear();
-        SelectedDriver = null;
-        IsPreviewDataLoaded = false;
-
-        RebuildFacetOptions();
-        NotifyStatistics();
-        SelectAllCommand.RaiseCanExecuteChanged();
-        DeselectAllCommand.RaiseCanExecuteChanged();
-        OnPropertyChanged(nameof(IsAllFilteredSelected));
-
-        AddActivityLog(ActivityLogLevel.Info, "UI Preview", "Cleared UI preview records.");
-    }
-
-    private void InitializeTargetPlaceholders()
+    private void InitializeOfflinePlaceholders()
     {
         AvailablePartitions.Add(new StoragePartitionItem
         {
             Id = "pending-partition",
-            DisplayName = "Disk / Partition enumeration pending (Phase 3)",
+            DisplayName = "Pending Detection (Phase 3)",
             IsAccessible = false
         });
         SelectedPartition = AvailablePartitions.FirstOrDefault();
@@ -432,26 +593,21 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         AvailableInstallations.Add(new WindowsInstallationItem
         {
             Id = "pending-os",
-            DisplayName = "Auto-detection scheduled for Phase 3 (or use Browse)",
-            WindowsEdition = "Pending Detection (Phase 3)",
-            Version = "—",
-            Build = "—",
-            Architecture = "—",
-            Partition = "—",
-            WindowsPath = "Use Browse to select a Windows folder"
+            DisplayName = "Pending Detection — Use Browse to select manually",
+            WindowsEdition = "Pending Detection",
+            Version = "Not Detected",
+            Build = "Not Detected",
+            Architecture = "Not Detected",
+            Partition = "Not Detected",
+            WindowsPath = "Not Detected"
         });
         SelectedInstallation = AvailableInstallations.FirstOrDefault();
-
-        AddActivityLog(
-            ActivityLogLevel.Info,
-            "System",
-            "Drivers Management UI initialized (Phase 2). Detection (Phase 3), Scanning (Phase 4), and Extraction (Phase 5) engines are pending.");
     }
 
     private void BrowseWindowsPath()
     {
         var selectedPath = _folderPickerService.PickFolder(
-            "Select Target Windows Folder (e.g. C:\\Windows or D:\\Windows)",
+            "Select Target Windows Folder (e.g. D:\\Windows)",
             Directory.Exists(ManualWindowsPath) ? ManualWindowsPath : null);
 
         if (string.IsNullOrWhiteSpace(selectedPath))
@@ -461,16 +617,16 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
 
         ManualWindowsPath = selectedPath;
 
-        var root = Path.GetPathRoot(selectedPath)?.TrimEnd('\\') ?? "Manual";
+        var root = Path.GetPathRoot(selectedPath)?.TrimEnd('\\');
         var manualItem = new WindowsInstallationItem
         {
             Id = $"manual-{Guid.NewGuid():N}",
-            DisplayName = $"Manual Selection ({selectedPath})",
-            WindowsEdition = "Manual Path (Metadata analyzed in Phase 3)",
-            Version = "Pending Phase 3",
-            Build = "Pending Phase 3",
-            Architecture = "Pending Phase 3",
-            Partition = root,
+            DisplayName = $"Manual Folder — {selectedPath}",
+            WindowsEdition = "Pending Detection",
+            Version = "Not Detected",
+            Build = "Not Detected",
+            Architecture = "Not Detected",
+            Partition = string.IsNullOrWhiteSpace(root) ? "Not Detected" : root,
             WindowsPath = selectedPath,
             IsManualSelection = true
         };
@@ -485,7 +641,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         SelectedInstallation = manualItem;
         SelectedScanMode = DriverScanMode.OfflineWindows;
 
-        AddActivityLog(ActivityLogLevel.Info, "Target", $"Manual Windows path selected: {selectedPath}");
+        AddActivityLog(ActivityLogLevel.Info, "Target Selection", $"Manual Windows path selected: {selectedPath}");
     }
 
     private void BrowseDestinationFolder()
@@ -500,19 +656,76 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         }
 
         DestinationFolder = selectedPath;
-        AddActivityLog(ActivityLogLevel.Extraction, "Destination", $"Backup destination updated: {selectedPath}");
+        AddActivityLog(ActivityLogLevel.Info, "Destination", $"Backup destination updated: {selectedPath}");
     }
 
     private void OpenBackupFolder()
     {
         if (_folderLauncherService.TryOpenFolder(DestinationFolder, out var errorMessage))
         {
-            AddActivityLog(ActivityLogLevel.Success, "Destination", $"Opened destination folder: {DestinationFolder}");
+            AddActivityLog(ActivityLogLevel.Info, "Destination", $"Opened destination folder: {DestinationFolder}");
         }
         else
         {
             AddActivityLog(ActivityLogLevel.Warning, "Destination", errorMessage ?? "Unable to open destination folder.");
         }
+    }
+
+    private void SaveActivityLog()
+    {
+        if (ActivityLogs.Count == 0)
+        {
+            return;
+        }
+
+        var defaultName = $"ITShopSystemV1-DriversLog-{DateTime.Now:yyyyMMdd-HHmmss}.log";
+        var targetFile = _saveFilePickerService.PickSaveFile(
+            "Save Drivers Activity Log",
+            "Log Files (*.log)|*.log|Text Files (*.txt)|*.txt|All Files (*.*)|*.*",
+            defaultName);
+
+        if (string.IsNullOrWhiteSpace(targetFile))
+        {
+            return;
+        }
+
+        try
+        {
+            var lines = ActivityLogs.Reverse().Select(entry => entry.ToFormattedLine());
+            File.WriteAllLines(targetFile, lines);
+            AddActivityLog(ActivityLogLevel.Info, "Activity Log", $"Saved activity log to {targetFile}");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Failed to save activity log to {TargetFile}.", targetFile);
+            AddActivityLog(ActivityLogLevel.Error, "Activity Log", $"Failed to save log: {ex.Message}");
+        }
+    }
+
+    private void CopyActivityLog()
+    {
+        if (ActivityLogs.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var content = string.Join(Environment.NewLine, ActivityLogs.Reverse().Select(entry => entry.ToFormattedLine()));
+            _clipboardService.SetText(content);
+            AddActivityLog(ActivityLogLevel.Info, "Activity Log", "Copied activity log to clipboard.");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Failed to copy activity log to clipboard.");
+            AddActivityLog(ActivityLogLevel.Error, "Activity Log", $"Failed to copy log: {ex.Message}");
+        }
+    }
+
+    private void ClearActivityLog()
+    {
+        ActivityLogs.Clear();
+        NotifyActivityLogCommandStates();
     }
 
     private void ApplyFilters()
@@ -523,7 +736,8 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             Category = SelectedCategory,
             Manufacturer = SelectedManufacturer,
             Architecture = SelectedArchitecture,
-            Status = SelectedStatus
+            Status = SelectedStatus,
+            Source = SelectedSource
         };
 
         var previousSelectedId = SelectedDriver?.Id;
@@ -537,18 +751,13 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             }
         }
 
-        if (previousSelectedId is not null)
-        {
-            SelectedDriver = FilteredDrivers.FirstOrDefault(d => d.Id == previousSelectedId)
-                ?? FilteredDrivers.FirstOrDefault();
-        }
-        else
-        {
-            SelectedDriver = FilteredDrivers.FirstOrDefault();
-        }
+        SelectedDriver = previousSelectedId is not null
+            ? FilteredDrivers.FirstOrDefault(d => d.Id == previousSelectedId)
+            : FilteredDrivers.FirstOrDefault();
 
         OnPropertyChanged(nameof(FilteredDriversCount));
         OnPropertyChanged(nameof(IsAllFilteredSelected));
+        NotifyEmptyStateProperties();
         SelectAllCommand.RaiseCanExecuteChanged();
         DeselectAllCommand.RaiseCanExecuteChanged();
     }
@@ -588,6 +797,24 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             ? previousArch
             : DriverFilterCriteria.AllOption;
         OnPropertyChanged(nameof(SelectedArchitecture));
+
+        var previousSource = SelectedSource;
+        SourceOptions.Clear();
+        SourceOptions.Add(DriverFilterCriteria.AllOption);
+        foreach (var source in AllDrivers
+            .Select(d => d.PackageSource)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(s => s, StringComparer.OrdinalIgnoreCase))
+        {
+            SourceOptions.Add(source);
+        }
+
+        _selectedSource = SourceOptions.Contains(previousSource)
+            ? previousSource
+            : DriverFilterCriteria.AllOption;
+        OnPropertyChanged(nameof(SelectedSource));
+        OnPropertyChanged(nameof(IsSourceFilterEnabled));
     }
 
     private void SetFilteredSelection(bool isSelected)
@@ -641,7 +868,15 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         OnPropertyChanged(nameof(FilteredDriversCount));
     }
 
-    private void NotifySelectedInstallationProperties()
+    private void NotifyStatisticFilterFlags()
+    {
+        OnPropertyChanged(nameof(IsTotalFilterActive));
+        OnPropertyChanged(nameof(IsAnalyzedFilterActive));
+        OnPropertyChanged(nameof(IsExtractableFilterActive));
+        OnPropertyChanged(nameof(IsFailedFilterActive));
+    }
+
+    private void NotifySelectedTargetProperties()
     {
         OnPropertyChanged(nameof(SelectedWindowsEdition));
         OnPropertyChanged(nameof(SelectedWindowsVersion));
@@ -651,14 +886,41 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         OnPropertyChanged(nameof(SelectedWindowsPath));
     }
 
-    private void AddActivityLog(ActivityLogLevel level, string category, string message)
+    private void NotifyEmptyStateProperties()
+    {
+        OnPropertyChanged(nameof(HasActiveFilters));
+        OnPropertyChanged(nameof(EmptyTableTitle));
+        OnPropertyChanged(nameof(EmptyTableMessage));
+    }
+
+    private void AddActivityLog(ActivityLogLevel level, string operation, string message)
     {
         ActivityLogs.Insert(0, new ActivityLogEntry
         {
             Level = level,
-            Category = category,
+            Operation = operation,
             Message = message
         });
+
+        NotifyActivityLogCommandStates();
+    }
+
+    private void NotifyActivityLogCommandStates()
+    {
+        SaveLogCommand.RaiseCanExecuteChanged();
+        CopyLogCommand.RaiseCanExecuteChanged();
+        ClearActivityLogCommand.RaiseCanExecuteChanged();
+    }
+
+    private static string ResolveCurrentWindowsDirectory()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return "Not Detected";
+        }
+
+        var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        return string.IsNullOrWhiteSpace(winDir) ? "Not Detected" : winDir;
     }
 
     private static string ResolveDefaultDestinationFolder()

@@ -14,6 +14,7 @@ public sealed record DriverFilterCriteria
     public string Manufacturer { get; init; } = AllOption;
     public string Architecture { get; init; } = AllOption;
     public DriverAnalysisStatus Status { get; init; } = DriverAnalysisStatus.All;
+    public string Source { get; init; } = AllOption;
 
     public bool Matches(DriverPackageItem item)
     {
@@ -43,16 +44,24 @@ public sealed record DriverFilterCriteria
             return false;
         }
 
+        if (!string.IsNullOrWhiteSpace(Source) &&
+            !string.Equals(Source, AllOption, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(item.PackageSource, Source, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         if (!string.IsNullOrWhiteSpace(SearchText))
         {
             var term = SearchText.Trim();
+            var matchesHardwareId = item.HardwareIds.Any(
+                hwId => hwId.Contains(term, StringComparison.OrdinalIgnoreCase));
+
             var matchesText =
                 item.DriverName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                item.Manufacturer.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 item.InfName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 item.OriginalInfName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                item.Category.ToString().Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                item.HardwareIds.Contains(term, StringComparison.OrdinalIgnoreCase);
+                matchesHardwareId;
 
             if (!matchesText)
             {

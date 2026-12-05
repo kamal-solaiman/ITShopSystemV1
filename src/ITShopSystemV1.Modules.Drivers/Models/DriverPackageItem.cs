@@ -16,23 +16,46 @@ public sealed class DriverPackageItem : ObservableObject
     public required string Version { get; init; }
     public required string Date { get; init; }
     public required DriverCategory Category { get; init; }
+    public string DriverClass { get; init; } = string.Empty;
     public required string InfName { get; init; }
     public string OriginalInfName { get; init; } = string.Empty;
     public string ClassGuid { get; init; } = string.Empty;
     public required string Architecture { get; init; }
     public long SizeBytes { get; init; }
     public string PackageSource { get; init; } = string.Empty;
+    public string PackageLocation { get; init; } = string.Empty;
     public string CatalogFile { get; init; } = string.Empty;
-    public string DigitalSignature { get; init; } = string.Empty;
-    public string HardwareIds { get; init; } = string.Empty;
+    public string DigitalSignature { get; init; } = "Not Detected";
+    public IReadOnlyList<string> HardwareIds { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> IncludedFiles { get; init; } = Array.Empty<string>();
     public DriverAnalysisStatus Status { get; init; }
-    public bool IsPreviewData { get; init; }
 
     public bool IsSelected
     {
         get => _isSelected;
         set => SetProperty(ref _isSelected, value);
     }
+
+    public string DriverClassDisplay => string.IsNullOrWhiteSpace(DriverClass)
+        ? Category.ToString()
+        : DriverClass;
+
+    public string ManufacturerProviderDisplay => string.IsNullOrWhiteSpace(Provider) ||
+        string.Equals(Manufacturer, Provider, StringComparison.OrdinalIgnoreCase)
+            ? Manufacturer
+            : $"{Manufacturer} / {Provider}";
+
+    public string InfDisplay => string.IsNullOrWhiteSpace(OriginalInfName) ||
+        string.Equals(InfName, OriginalInfName, StringComparison.OrdinalIgnoreCase)
+            ? InfName
+            : $"{InfName} ({OriginalInfName})";
+
+    public string PackageLocationDisplay => !string.IsNullOrWhiteSpace(PackageLocation)
+        ? PackageLocation
+        : (string.IsNullOrWhiteSpace(PackageSource) ? "Not Detected" : PackageSource);
+
+    public string ClassGuidDisplay => string.IsNullOrWhiteSpace(ClassGuid) ? "Not Detected" : ClassGuid;
+    public string DigitalSignatureDisplay => string.IsNullOrWhiteSpace(DigitalSignature) ? "Not Detected" : DigitalSignature;
 
     public string FormattedSize => FormatBytes(SizeBytes);
 
@@ -42,7 +65,7 @@ public sealed class DriverPackageItem : ObservableObject
         DriverAnalysisStatus.Extractable => "Extractable",
         DriverAnalysisStatus.FailedAnalysis => "Failed Analysis",
         DriverAnalysisStatus.Skipped => "Skipped",
-        DriverAnalysisStatus.PreviewSample => "UI Preview",
+        DriverAnalysisStatus.PreviewSample => "UI Test",
         _ => Status.ToString()
     };
 

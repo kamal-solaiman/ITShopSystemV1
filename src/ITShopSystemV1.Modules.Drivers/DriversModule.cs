@@ -25,7 +25,7 @@ public sealed class DriversModule : IApplicationModule
         DisplayOrder = 10,
         SupportsStandaloneWindow = true,
         IsEnabled = true,
-        Version = "1.0.0-phase2"
+        Version = "1.0.0"
     };
 
     public void RegisterServices(IServiceCollection services)
@@ -34,7 +34,8 @@ public sealed class DriversModule : IApplicationModule
 
         services.AddSingleton<IFolderPickerService, WpfFolderPickerService>();
         services.AddSingleton<IFolderLauncherService, WindowsFolderLauncherService>();
-        services.AddSingleton<IDriverPreviewDataProvider, DriverPreviewDataProvider>();
+        services.AddSingleton<ISaveFilePickerService, WpfSaveFilePickerService>();
+        services.AddSingleton<IClipboardService, WpfClipboardService>();
 
         services.AddTransient<DriversWorkspaceViewModel>();
         services.AddTransient<DriversWorkspaceView>();
