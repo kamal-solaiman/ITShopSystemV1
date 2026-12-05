@@ -975,7 +975,7 @@
                                 Padding="12,10"
                                 Margin="0,0,0,12">
                             <StackPanel>
-                                <CheckBox Content="Preserve Package Structure (Manufacturer / Category / Package)"
+                                <CheckBox Content="Organize by Computer Model &amp; Category (01 - Display ... + Manifest.json)"
                                           Style="{StaticResource DriversCheckBoxStyle}"
                                           HorizontalAlignment="Left"
                                           IsChecked="{Binding PreservePackageStructure, Mode=TwoWay}"
@@ -1051,29 +1051,69 @@
                                 Visibility="{Binding IsExtractionProgressVisible, Converter={StaticResource DriversBoolToVis}}">
                             <StackPanel>
                                 <WrapPanel Margin="0,0,0,4">
-                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,0">
-                                        <Run Text="Processed: " />
-                                        <Run Text="{Binding ExtractionProcessedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,2">
+                                        <Run Text="Extracted: " />
+                                        <Run Text="{Binding ExtractionSucceededCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#34D399" />
                                         <Run Text="/" />
                                         <Run Text="{Binding ExtractionTotalCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#F8FAFC" />
                                     </TextBlock>
-                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,0">
-                                        <Run Text="Succeeded: " />
-                                        <Run Text="{Binding ExtractionSucceededCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#34D399" />
+                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,2">
+                                        <Run Text="Categories: " />
+                                        <Run Text="{Binding ExtractionCategoriesCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#60A5FA" />
                                     </TextBlock>
-                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,0">
+                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,2">
+                                        <Run Text="Verified: " />
+                                        <Run Text="{Binding ExtractionVerifiedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#34D399" />
+                                    </TextBlock>
+                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,2">
+                                        <Run Text="Incomplete: " />
+                                        <Run Text="{Binding ExtractionIncompleteCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#FBBF24" />
+                                    </TextBlock>
+                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,2">
                                         <Run Text="Failed: " />
                                         <Run Text="{Binding ExtractionFailedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#F87171" />
                                     </TextBlock>
-                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5">
-                                        <Run Text="Skipped: " />
-                                        <Run Text="{Binding ExtractionSkippedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#FBBF24" />
+                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,2">
+                                        <Run Text="Deduped: " />
+                                        <Run Text="{Binding ExtractionDuplicatesAvoidedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#A78BFA" />
                                     </TextBlock>
                                 </WrapPanel>
                                 <TextBlock Text="{Binding ExtractionSummaryText}"
                                            Foreground="{StaticResource DriversTextPrimaryBrush}"
                                            FontSize="11.5"
                                            TextWrapping="Wrap" />
+                                <ItemsControl ItemsSource="{Binding ExtractionCategoryBreakdown}"
+                                              Margin="0,6,0,0"
+                                              Visibility="{Binding HasCategoryBreakdown, Converter={StaticResource DriversBoolToVis}}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#1E293B"
+                                                    BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="4"
+                                                    Padding="7,2"
+                                                    Margin="0,0,6,4">
+                                                <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11">
+                                                    <Run Text="{Binding CategoryFolder, Mode=OneWay}" Foreground="#F8FAFC" />
+                                                    <Run Text=": " />
+                                                    <Run Text="{Binding PackageCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#60A5FA" />
+                                                </TextBlock>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="{Binding ExtractionBackupLocationText}"
+                                           Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                           FontSize="10.5"
+                                           FontFamily="Consolas"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0"
+                                           Visibility="{Binding HasExtractionBackupLocation, Converter={StaticResource DriversBoolToVis}}" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

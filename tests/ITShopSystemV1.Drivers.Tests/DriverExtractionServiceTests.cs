@@ -1,6 +1,7 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using ITShopSystemV1.Core.Enums;
 using ITShopSystemV1.Core.Interfaces;
 using ITShopSystemV1.Core.Models;
@@ -70,14 +71,37 @@ public sealed class DriverExtractionServiceTests : IDisposable
         }
     }
 
+    private sealed class StubMachineModelResolver(string? onlineModel = null, string? offlineModel = null) : IMachineModelResolver
+    {
+        public ResolvedMachineIdentity Resolve(WindowsInstallation target, string? overrideModel = null)
+        {
+            if (!string.IsNullOrWhiteSpace(overrideModel))
+            {
+                return new ResolvedMachineIdentity(overrideModel, overrideModel, "Explicit Override", null);
+            }
+
+            if (target.IsCurrentWindows)
+            {
+                var model = onlineModel ?? "ASUS_ROG_STRIX_G15";
+                return new ResolvedMachineIdentity(model, model, "Online BIOS/System", null);
+            }
+
+            var offline = offlineModel ?? "Offline_Windows";
+            return new ResolvedMachineIdentity(offline, offline, "Offline Fallback", null);
+        }
+    }
+
     private static DriverExtractionService CreateService(
         IOnlinePackageResolver? onlineResolver = null,
-        IDiskSpaceProvider? diskSpace = null)
+        IDiskSpaceProvider? diskSpace = null,
+        IMachineModelResolver? modelResolver = null)
     {
         return new DriverExtractionService(
             onlineResolver ?? new RecordingOnlinePackageResolver(),
             new DriverPackageVerifier(),
             diskSpace ?? new StubDiskSpaceProvider(),
+            modelResolver ?? new StubMachineModelResolver(),
+            new JsonBackupManifestWriter(),
             new NullAppLogger());
     }
 
@@ -213,8 +237,19 @@ public sealed class DriverExtractionServiceTests : IDisposable
             Assert.True(r.Sha256Verified);
         });
 
-        var expectedNestedDll = Path.Combine(destDir, "NVIDIA", "Display", "nv_dispwi.inf_amd64_1111", "x64", "nvd3dumx.dll");
+        var expectedNestedDll = Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "01 - Display", "nv_dispwi.inf_amd64_1111", "x64", "nvd3dumx.dll");
         Assert.True(File.Exists(expectedNestedDll));
+        Assert.True(File.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "Backup_Info", "Manifest.json")));
+        Assert.Equal(3, result.CategoryCount);
+        Assert.Equal(3, result.VerifiedCount);
+        Assert.Equal(0, result.IncompleteCount);
+
+        // Only folders for extracted categories + Backup_Info should exist
+        var topLevelDirs = Directory.GetDirectories(Path.Combine(destDir, "ASUS_ROG_STRIX_G15"))
+            .Select(Path.GetFileName)
+            .OrderBy(n => n)
+            .ToArray();
+        Assert.Equal(["01 - Display", "02 - Net", "03 - Audio", "Backup_Info"], topLevelDirs);
 
         // Confirm source Windows directory remained 100% unchanged
         Assert.Equal(sourceSnapshot, SnapshotDirectory(winDir));
@@ -238,8 +273,8 @@ public sealed class DriverExtractionServiceTests : IDisposable
 
         Assert.Equal(OperationStatus.Success, result.Status);
         Assert.Equal(1, result.SucceededCount);
-        Assert.True(Directory.Exists(Path.Combine(destDir, "Intel", "Network", "netwtw08.inf_amd64_2222")));
-        Assert.False(Directory.Exists(Path.Combine(destDir, "NVIDIA")));
+        Assert.True(Directory.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "02 - Net", "netwtw08.inf_amd64_2222")));
+        Assert.False(Directory.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "01 - Display")));
     }
 
     // Test 3: Extract drivers by category
@@ -262,7 +297,7 @@ public sealed class DriverExtractionServiceTests : IDisposable
         Assert.Equal(OperationStatus.Success, result.Status);
         Assert.Equal(1, result.TotalRequested);
         Assert.Equal(1, result.SucceededCount);
-        Assert.True(File.Exists(Path.Combine(destDir, "Realtek", "Audio", "hdxrt.inf_amd64_3333", "rtkvhd64.sys")));
+        Assert.True(File.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "03 - Audio", "hdxrt.inf_amd64_3333", "rtkvhd64.sys")));
     }
 
     // Test 4: Extract from Offline Windows (strictly isolated from Online resolver)
@@ -296,7 +331,7 @@ public sealed class DriverExtractionServiceTests : IDisposable
         });
 
         var onlineResolver = new RecordingOnlinePackageResolver();
-        var service = CreateService(onlineResolver: onlineResolver);
+        var service = CreateService(onlineResolver: onlineResolver, modelResolver: new StubMachineModelResolver(offlineModel: "Offline_Windows"));
         var destDir = Path.Combine(_rootDir, "ExportOffline");
 
         var result = await service.ExtractDriversAsync(new DriverExtractionRequest
@@ -309,10 +344,11 @@ public sealed class DriverExtractionServiceTests : IDisposable
 
         Assert.Equal(0, onlineResolver.CallCount);
         Assert.False(result.IsOnlineTarget);
+        Assert.Equal("Offline_Windows", result.ComputerModelFolder);
         Assert.Equal(OperationStatus.Success, result.Status);
         Assert.Equal(4, result.SucceededCount);
-        Assert.True(File.Exists(Path.Combine(destDir, "Contoso", "System", "oem55", "offline55.sys")));
-        Assert.True(File.Exists(Path.Combine(destDir, "Contoso", "System", "oem55", "offline55.cat")));
+        Assert.True(File.Exists(Path.Combine(destDir, "Offline_Windows", "06 - System", "oem55", "offline55.sys")));
+        Assert.True(File.Exists(Path.Combine(destDir, "Offline_Windows", "06 - System", "oem55", "offline55.cat")));
     }
 
     // Test 6: Extract when destination already contains files
@@ -321,7 +357,7 @@ public sealed class DriverExtractionServiceTests : IDisposable
     {
         var (winDir, packages) = CreateSampleWindowsWithDrivers("ConflictWin");
         var destDir = Path.Combine(_rootDir, "ExportConflict");
-        var existingPkgDir = Path.Combine(destDir, "NVIDIA", "Display", "nv_dispwi.inf_amd64_1111");
+        var existingPkgDir = Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "01 - Display", "nv_dispwi.inf_amd64_1111");
         Directory.CreateDirectory(existingPkgDir);
         var sentinelFile = Path.Combine(existingPkgDir, "nv_dispwi.inf");
         File.WriteAllText(sentinelFile, "EXISTING_SENTINEL");
@@ -432,6 +468,162 @@ public sealed class DriverExtractionServiceTests : IDisposable
 
         Assert.True(result.WasCancelled);
         Assert.Equal(OperationStatus.Cancelled, result.Status);
+    }
+
+    // Phase 5 Refinement Tests 3, 4, 6, 7: Package deduplication, multi-device merging, Manifest.json & SHA-256 verification
+    [Fact]
+    public async Task ExtractDriversAsync_DuplicatePackagesForMultipleDevices_DeduplicatesPhysicallyAndMergesManifest()
+    {
+        var (winDir, packages) = CreateSampleWindowsWithDrivers("DedupWin");
+        var displayPkgDir = packages[0].PackageLocation;
+
+        // Second device entry referencing the EXACT SAME physical DriverStore package
+        var secondDisplayDevice = new DriverPackageInfo
+        {
+            Id = "disp-2-duplicate",
+            DriverName = "NVIDIA GeForce RTX HDMI Audio Bridge",
+            InfName = "oem1.inf",
+            OriginalInfName = "nv_dispwi.inf",
+            PublishedInfName = "oem1.inf",
+            ManufacturerName = "NVIDIA",
+            ProviderName = "NVIDIA",
+            Category = DriverPackageCategory.Display,
+            InfPath = Path.Combine(displayPkgDir, "nv_dispwi.inf"),
+            PackageSource = "DriverStore",
+            PackageLocation = displayPkgDir,
+            CatalogFile = "nv.cat",
+            HardwareIds = ["PCI\\VEN_10DE&DEV_2520", "HDAUDIO\\FUNC_01&VEN_10DE"],
+            DeviceDescriptions = ["NVIDIA GeForce RTX 3060 Laptop GPU", "NVIDIA High Definition Audio"],
+            SizeBytes = 120,
+            Status = DriverPackageStatus.Extractable
+        };
+
+        var primaryDisplay = packages[0];
+        primaryDisplay.HardwareIds = ["PCI\\VEN_10DE&DEV_2520"];
+        primaryDisplay.DeviceDescriptions = ["NVIDIA GeForce RTX 3060 Laptop GPU"];
+
+        var destDir = Path.Combine(_rootDir, "ExportDedup");
+        var service = CreateService();
+        var result = await service.ExtractDriversAsync(new DriverExtractionRequest
+        {
+            TargetWindows = BuildTarget(winDir, isOnline: true),
+            Packages = [primaryDisplay, secondDisplayDevice],
+            Mode = DriverExtractionMode.Selected,
+            DestinationRoot = destDir,
+            VerifyExtractedFiles = true
+        });
+
+        Assert.Equal(OperationStatus.Success, result.Status);
+        Assert.Equal(2, result.TotalRequested);
+        Assert.Equal(1, result.UniquePackagesCount);
+        Assert.Equal(1, result.DuplicatePackagesAvoided);
+        Assert.Equal(1, result.SucceededCount);
+        Assert.Equal(2, result.AssociatedDevicesCount);
+
+        Assert.True(File.Exists(result.ManifestPath));
+        var manifestJson = await File.ReadAllTextAsync(result.ManifestPath);
+        var manifest = JsonSerializer.Deserialize<DriverBackupManifest>(
+            manifestJson,
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+        Assert.NotNull(manifest);
+        Assert.Equal("ASUS_ROG_STRIX_G15", manifest.ComputerModel);
+        Assert.Single(manifest.Packages);
+        var entry = manifest.Packages[0];
+        Assert.Equal("01 - Display", entry.CategoryFolder);
+        Assert.Contains("PCI\\VEN_10DE&DEV_2520", entry.AssociatedHardwareIds);
+        Assert.Contains("HDAUDIO\\FUNC_01&VEN_10DE", entry.AssociatedHardwareIds);
+        Assert.Contains("NVIDIA High Definition Audio", entry.AssociatedDeviceDescriptions);
+        Assert.Equal(4, entry.FileHashes.Count);
+
+        // Verify SHA-256 recorded in Manifest.json matches actual extracted file on disk
+        foreach (var hashInfo in entry.FileHashes)
+        {
+            var extractedFile = Path.Combine(result.BackupRootPath, entry.RelativeBackupPath, hashInfo.RelativePath);
+            Assert.True(File.Exists(extractedFile));
+            var actualSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(extractedFile)));
+            Assert.Equal(actualSha256, hashInfo.Sha256);
+        }
+    }
+
+    // Phase 5 Refinement Test 6 (incremental merge): Adding another category preserves earlier backups & manifest entries
+    [Fact]
+    public async Task ExtractDriversAsync_IncrementalBackup_PreservesEarlierCategoriesInManifest()
+    {
+        var (winDir, packages) = CreateSampleWindowsWithDrivers("IncrementalWin");
+        var destDir = Path.Combine(_rootDir, "ExportIncremental");
+        var service = CreateService();
+
+        var firstRun = await service.ExtractDriversAsync(new DriverExtractionRequest
+        {
+            TargetWindows = BuildTarget(winDir, isOnline: true),
+            Packages = [packages[0]],
+            Mode = DriverExtractionMode.Selected,
+            DestinationRoot = destDir
+        });
+        Assert.Equal(OperationStatus.Success, firstRun.Status);
+
+        var secondRun = await service.ExtractDriversAsync(new DriverExtractionRequest
+        {
+            TargetWindows = BuildTarget(winDir, isOnline: true),
+            Packages = [packages[1]],
+            Mode = DriverExtractionMode.Selected,
+            DestinationRoot = destDir
+        });
+        Assert.Equal(OperationStatus.Success, secondRun.Status);
+
+        var manifestJson = await File.ReadAllTextAsync(secondRun.ManifestPath);
+        var manifest = JsonSerializer.Deserialize<DriverBackupManifest>(
+            manifestJson,
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+        Assert.NotNull(manifest);
+        Assert.Equal(2, manifest.Packages.Count);
+        Assert.Contains(manifest.Packages, p => p.CategoryFolder == "01 - Display");
+        Assert.Contains(manifest.Packages, p => p.CategoryFolder == "02 - Net");
+        Assert.True(Directory.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "01 - Display", "nv_dispwi.inf_amd64_1111")));
+        Assert.True(Directory.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "02 - Net", "netwtw08.inf_amd64_2222")));
+    }
+
+    // Phase 5 Refinement Test 9: Package with missing metadata classifies cleanly to 16 - Other and extracts intact
+    [Fact]
+    public async Task ExtractDriversAsync_MissingMetadataPackage_ExtractsSafelyToOtherCategory()
+    {
+        var (winDir, _) = CreateSampleWindowsWithDrivers("MissingMetaWin");
+        var repoDir = Path.Combine(winDir, "System32", "DriverStore", "FileRepository");
+        var mysteryDir = Path.Combine(repoDir, "mystery.inf_amd64_9999");
+        Directory.CreateDirectory(mysteryDir);
+        File.WriteAllText(Path.Combine(mysteryDir, "mystery.inf"), "[Version]\nSignature=\"$WINDOWS NT$\"");
+        File.WriteAllBytes(Path.Combine(mysteryDir, "mystery.sys"), [1, 3, 5, 7]);
+
+        var missingMetaPkg = new DriverPackageInfo
+        {
+            Id = "mystery-1",
+            DriverName = string.Empty,
+            InfName = "mystery.inf",
+            ManufacturerName = string.Empty,
+            ProviderName = string.Empty,
+            Version = string.Empty,
+            Category = DriverPackageCategory.Unknown,
+            InfPath = Path.Combine(mysteryDir, "mystery.inf"),
+            PackageSource = "DriverStore",
+            PackageLocation = mysteryDir,
+            Status = DriverPackageStatus.Analyzed
+        };
+
+        var destDir = Path.Combine(_rootDir, "ExportMissingMeta");
+        var service = CreateService();
+        var result = await service.ExtractDriversAsync(new DriverExtractionRequest
+        {
+            TargetWindows = BuildTarget(winDir, isOnline: true),
+            Packages = [missingMetaPkg],
+            Mode = DriverExtractionMode.Selected,
+            DestinationRoot = destDir
+        });
+
+        Assert.Equal(OperationStatus.Success, result.Status);
+        Assert.Equal(1, result.SucceededCount);
+        Assert.True(File.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "16 - Other", "mystery.inf_amd64_9999", "mystery.sys")));
     }
 
     private static string SnapshotDirectory(string dir)

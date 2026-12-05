@@ -54,6 +54,7 @@
 2. **Online vs. Offline Extraction Workflows**
    - **Online (`IsCurrentWindows = true`)**: Enriches standalone INF packages via `WindowsOnlinePackageResolver` (`SetupGetInfDriverStoreLocationW`) when needed, and extracts complete `DriverStore\FileRepository` packages or INF + referenced binaries without requiring Administrator `dism.exe /online /export-driver` CLI elevation.
    - **Offline / WinPE (`IsCurrentWindows = false`)**: Never invokes `WindowsOnlinePackageResolver` or host `SetupAPI`/`DISM`; resolves package contents strictly from the offline target's `DriverStore\FileRepository` or offline `Windows\INF` + `System32\drivers` / `System32`.
-3. **Integrity & Verification**
-   - `DriverPackageVerifier` validates extracted `.inf` presence, expected `.cat` and `.sys` files, exact byte sizes, and streaming SHA-256 hashes (80 KB buffers for low WinPE memory footprint).
-   - Destination conflicts (`DetectExistingConflicts`) prompt for explicit confirmation (`Overwrite`, `SkipExisting`, or `Cancel`) before overwriting existing files.
+3. **Integrity, Organization & Manifest**
+   - `MachineModelResolver` strictly isolates Online (`HKLM\HARDWARE\DESCRIPTION\System\BIOS`) vs. Offline (`Windows\System32\Config\SYSTEM` `SystemInformation`/`ComputerName` read-only) so the live host/WinPE machine identity never leaks into offline backup folder names when inspecting another disk. When offline hardware strings are unavailable or consist of OEM placeholders (`System Product Name`, `To be filled by O.E.M.`), it falls back to the offline `ComputerName` or `Offline_Windows` without fabricating motherboard/model names.
+   - `DriverPackageVerifier` validates extracted `.inf` presence, expected `.cat` and `.sys` files, exact byte sizes, and emits streaming SHA-256 `FileHashes` (80 KB buffers for low WinPE memory footprint) persisted into `<Computer_Model>\Backup_Info\Manifest.json`.
+   - Destination conflicts (`DetectExistingConflicts`) prompt for explicit confirmation (`Overwrite`, `SkipExisting`, or `Cancel`) before overwriting existing files, while preserving existing non-conflicting category/package folders and merging `Manifest.json`.

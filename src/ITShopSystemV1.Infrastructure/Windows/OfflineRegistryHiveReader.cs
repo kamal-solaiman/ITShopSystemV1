@@ -299,6 +299,137 @@ public sealed class OfflineRegistryHiveReader : IOfflineRegistryReader
         }
     }
 
+    public OfflineMachineIdentityResult ReadSystemMachineIdentity(
+        string systemHivePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(systemHivePath) || !File.Exists(systemHivePath))
+        {
+            return new OfflineMachineIdentityResult
+            {
+                HiveParsed = false,
+                ErrorMessage = "SYSTEM hive file was not found."
+            };
+        }
+
+        try
+        {
+            using var stream = new FileStream(
+                systemHivePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+
+            if (stream.Length < BaseHeaderSize + 16)
+            {
+                return new OfflineMachineIdentityResult
+                {
+                    HiveParsed = false,
+                    ErrorMessage = "SYSTEM hive file is truncated."
+                };
+            }
+
+            var header = new byte[BaseHeaderSize];
+            ReadExactly(stream, header);
+
+            if (header[0] != (byte)'r' || header[1] != (byte)'e' || header[2] != (byte)'g' || header[3] != (byte)'f')
+            {
+                return new OfflineMachineIdentityResult
+                {
+                    HiveParsed = false,
+                    ErrorMessage = "SYSTEM file does not have a valid regf signature."
+                };
+            }
+
+            var rootOffset = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0x24, 4));
+            if (rootOffset == InvalidOffset)
+            {
+                return new OfflineMachineIdentityResult
+                {
+                    HiveParsed = false,
+                    ErrorMessage = "SYSTEM hive has no root key cell."
+                };
+            }
+
+            // Determine active ControlSet (Select\Current -> ControlSet00N, fallback ControlSet001)
+            var controlSetName = "ControlSet001";
+            var selectValues = TryReadSubKeyValues(stream, rootOffset, ["Select"], cancellationToken);
+            var currentNum = selectValues is not null ? GetDwordValue(selectValues, "Current") : null;
+            if (currentNum.HasValue && currentNum.Value is >= 1 and <= 999)
+            {
+                controlSetName = $"ControlSet{currentNum.Value:D3}";
+            }
+
+            var sysInfoValues = TryReadSubKeyValues(
+                stream,
+                rootOffset,
+                [controlSetName, "Control", "SystemInformation"],
+                cancellationToken);
+
+            var compNameValues = TryReadSubKeyValues(
+                stream,
+                rootOffset,
+                [controlSetName, "Control", "ComputerName", "ComputerName"],
+                cancellationToken);
+
+            return new OfflineMachineIdentityResult
+            {
+                HiveParsed = true,
+                SystemManufacturer = sysInfoValues is not null ? GetStringValue(sysInfoValues, "SystemManufacturer") : string.Empty,
+                SystemProductName = sysInfoValues is not null ? GetStringValue(sysInfoValues, "SystemProductName") : string.Empty,
+                BaseBoardManufacturer = sysInfoValues is not null ? GetStringValue(sysInfoValues, "BaseBoardManufacturer") : string.Empty,
+                BaseBoardProduct = sysInfoValues is not null ? GetStringValue(sysInfoValues, "BaseBoardProduct") : string.Empty,
+                ComputerName = compNameValues is not null ? GetStringValue(compNameValues, "ComputerName") : string.Empty
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new OfflineMachineIdentityResult
+            {
+                HiveParsed = false,
+                ErrorMessage = $"Unable to read offline machine identity: {ex.Message}"
+            };
+        }
+    }
+
+    private static Dictionary<string, (uint DataType, byte[] Data)>? TryReadSubKeyValues(
+        Stream stream,
+        uint rootOffset,
+        string[] pathSegments,
+        CancellationToken cancellationToken)
+    {
+        var currentOffset = rootOffset;
+        foreach (var segment in pathSegments)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var nk = ReadCellPayload(stream, currentOffset);
+            if (nk is null || !IsKeyNode(nk))
+            {
+                return null;
+            }
+
+            var next = FindSubKeyOffset(stream, nk, segment, new HashSet<uint>(), 0, cancellationToken);
+            if (!next.HasValue)
+            {
+                return null;
+            }
+
+            currentOffset = next.Value;
+        }
+
+        var targetNk = ReadCellPayload(stream, currentOffset);
+        if (targetNk is null || !IsKeyNode(targetNk))
+        {
+            return null;
+        }
+
+        return ReadKeyValues(stream, targetNk, cancellationToken);
+    }
+
     private static void CollectSubKeyOffsets(
         Stream stream,
         uint listOffset,

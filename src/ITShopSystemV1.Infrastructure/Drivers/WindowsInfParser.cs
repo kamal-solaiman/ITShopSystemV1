@@ -61,7 +61,7 @@ public sealed class WindowsInfParser : IInfParser
             }
 
             // Collect device descriptions and Hardware IDs from referenced [Models] sections
-            var (driverName, hardwareIds) = ParseModelsSections(sections, modelTargets, strings, cancellationToken);
+            var (driverName, deviceDescriptions, hardwareIds) = ParseModelsSections(sections, modelTargets, strings, cancellationToken);
 
             // Collect referenced files from [SourceDisksFiles*]
             var referencedFiles = ParseReferencedFiles(sections);
@@ -97,6 +97,7 @@ public sealed class WindowsInfParser : IInfParser
                 ArchitectureHint = archHint,
                 SupportedArchitectures = archSet.ToArray(),
                 HardwareIds = hardwareIds,
+                DeviceDescriptions = deviceDescriptions,
                 ReferencedFiles = referencedFiles,
                 HasWindowsNtSignature = hasWinNtSig
             };
@@ -395,13 +396,15 @@ public sealed class WindowsInfParser : IInfParser
         return (firstManufacturer, modelSections.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), architectures);
     }
 
-    private static (string DriverName, List<string> HardwareIds) ParseModelsSections(
+    private static (string DriverName, List<string> DeviceDescriptions, List<string> HardwareIds) ParseModelsSections(
         Dictionary<string, List<string>> sections,
         List<string> modelTargets,
         Dictionary<string, string> strings,
         CancellationToken cancellationToken)
     {
         var firstDriverName = string.Empty;
+        var descriptions = new List<string>();
+        var seenDescriptions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var hwIds = new List<string>();
         var seenHwIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -432,11 +435,17 @@ public sealed class WindowsInfParser : IInfParser
 
                 var rawDesc = line[..eqIdx].Trim();
                 var resolvedDesc = ResolveValue(rawDesc, strings);
-                if (string.IsNullOrWhiteSpace(firstDriverName) &&
-                    !string.IsNullOrWhiteSpace(resolvedDesc) &&
-                    !resolvedDesc.StartsWith('%'))
+                if (!string.IsNullOrWhiteSpace(resolvedDesc) && !resolvedDesc.StartsWith('%'))
                 {
-                    firstDriverName = resolvedDesc;
+                    if (string.IsNullOrWhiteSpace(firstDriverName))
+                    {
+                        firstDriverName = resolvedDesc;
+                    }
+
+                    if (descriptions.Count < MaxHardwareIdsPerInf && seenDescriptions.Add(resolvedDesc))
+                    {
+                        descriptions.Add(resolvedDesc);
+                    }
                 }
 
                 var rhsFields = SplitCsvOutsideQuotes(line[(eqIdx + 1)..]);
@@ -459,7 +468,7 @@ public sealed class WindowsInfParser : IInfParser
             }
         }
 
-        return (firstDriverName, hwIds);
+        return (firstDriverName, descriptions, hwIds);
     }
 
     private static List<string> ParseReferencedFiles(Dictionary<string, List<string>> sections)

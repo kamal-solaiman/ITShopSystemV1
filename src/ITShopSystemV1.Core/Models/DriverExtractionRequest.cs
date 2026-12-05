@@ -15,4 +15,5 @@ public sealed record DriverExtractionRequest
     public bool PreservePackageStructure { get; init; } = true;
     public bool VerifyExtractedFiles { get; init; } = true;
     public ExistingDestinationBehavior ExistingBehavior { get; init; } = ExistingDestinationBehavior.FailIfExists;
+    public string? ComputerModelOverride { get; init; }
 }

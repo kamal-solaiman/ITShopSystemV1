@@ -966,4 +966,71 @@ public sealed class DriversWorkspaceViewModelTests
         Assert.False(vm.IsExtracting);
         Assert.Equal("Extraction Cancelled", vm.ScanStatusText);
     }
+
+    [Fact]
+    public async Task ExtractionSummary_PopulatesCategoryBreakdownVerifiedDeduplicationAndBackupLocation()
+    {
+        var detectionService = new StubWindowsDetectionService
+        {
+            AllResult = new WindowsDetectionResult
+            {
+                CurrentInstallation = new WindowsInstallation
+                {
+                    Id = "current",
+                    IsCurrentWindows = true,
+                    Confidence = WindowsDetectionConfidence.ValidInstallation,
+                    ConfidenceReason = "Current Windows valid.",
+                    SystemInfo = new WindowsSystemInformation
+                    {
+                        ProductName = "Windows 11",
+                        WindowsDirectory = @"C:\Windows"
+                    }
+                }
+            }
+        };
+
+        var extractionService = new StubDriverExtractionService
+        {
+            ExtractHandler = (req, _, _) => Task.FromResult(new DriverExtractionResult
+            {
+                Status = OperationStatus.Success,
+                DestinationRoot = req.DestinationRoot,
+                BackupRootPath = Path.Combine(req.DestinationRoot, "ThinkPad_X1"),
+                ManifestPath = Path.Combine(req.DestinationRoot, "ThinkPad_X1", "Backup_Info", "Manifest.json"),
+                ComputerModelFolder = "ThinkPad_X1",
+                TotalRequested = 4,
+                UniquePackagesCount = 3,
+                DuplicatePackagesAvoided = 1,
+                SucceededCount = 3,
+                VerifiedCount = 2,
+                IncompleteCount = 1,
+                FailedCount = 0,
+                CategoryCount = 2,
+                CategoryBreakdown =
+                [
+                    new CategoryExtractionSummary { CategoryFolder = "01 - Display", PackageCount = 2 },
+                    new CategoryExtractionSummary { CategoryFolder = "02 - Net", PackageCount = 1 }
+                ],
+                SummaryMessage = "Extracted 3/3 unique package(s) into 2 categories."
+            })
+        };
+
+        var vm = CreateViewModel(detectionService: detectionService, extractionService: extractionService);
+        await vm.RefreshDetectionAsync();
+        vm.LoadPackages(CreateExplicitUiTestPackages());
+
+        Assert.Contains("<Computer_Model>\\<NN - Category>\\<Package_Folder>", vm.BackupStructurePreview);
+
+        await vm.ExtractAllAsync();
+
+        Assert.Equal(2, vm.ExtractionCategoriesCount);
+        Assert.Equal(2, vm.ExtractionVerifiedCount);
+        Assert.Equal(1, vm.ExtractionIncompleteCount);
+        Assert.Equal(1, vm.ExtractionDuplicatesAvoidedCount);
+        Assert.True(vm.HasCategoryBreakdown);
+        Assert.Equal(2, vm.ExtractionCategoryBreakdown.Count);
+        Assert.Equal("01 - Display", vm.ExtractionCategoryBreakdown[0].CategoryFolder);
+        Assert.True(vm.HasExtractionBackupLocation);
+        Assert.EndsWith("ThinkPad_X1", vm.ExtractionBackupLocationText);
+    }
 }

@@ -597,6 +597,7 @@ public sealed class DriverScanningService : IDriverScanningService
                 SizeBytes = totalSizeBytes,
                 IsInbox = isInbox,
                 HardwareIds = parsed.HardwareIds,
+                DeviceDescriptions = parsed.DeviceDescriptions,
                 IncludedFiles = relativeFiles,
                 Status = DriverPackageStatus.Extractable,
                 StatusReason = "Package verified in DriverStore."
@@ -695,6 +696,7 @@ public sealed class DriverScanningService : IDriverScanningService
             SizeBytes = sizeBytes,
             IsInbox = !fileName.StartsWith("oem", StringComparison.OrdinalIgnoreCase),
             HardwareIds = parsed.HardwareIds,
+            DeviceDescriptions = parsed.DeviceDescriptions,
             IncludedFiles = [fileName, .. parsed.ReferencedFiles.Take(MaxIncludedFilesListed - 1)],
             Status = DriverPackageStatus.Analyzed,
             StatusReason = "Analyzed from Windows\\INF (DriverStore folder not correlated)."

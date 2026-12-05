@@ -82,6 +82,11 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private int _extractionSucceededCount;
     private int _extractionFailedCount;
     private int _extractionSkippedCount;
+    private int _extractionCategoriesCount;
+    private int _extractionVerifiedCount;
+    private int _extractionIncompleteCount;
+    private int _extractionDuplicatesAvoidedCount;
+    private string _extractionBackupLocationText = string.Empty;
     private bool _hasExtractionSummary;
     private string _extractionSummaryText = string.Empty;
 
@@ -121,6 +126,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         ArchitectureOptions = new ObservableCollection<string> { DriverFilterCriteria.AllOption, "x64", "ARM64", "x86" };
         SourceOptions = new ObservableCollection<string> { DriverFilterCriteria.AllOption };
         ActivityLogs = new ObservableCollection<ActivityLogEntry>();
+        ExtractionCategoryBreakdown = new ObservableCollection<CategoryExtractionSummary>();
 
         CategoryOptions = Enum.GetValues<DriverCategory>();
         ExtractionCategoryOptions = CategoryOptions.Where(c => c != DriverCategory.All).ToArray();
@@ -651,6 +657,47 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         private set => SetProperty(ref _extractionSkippedCount, value);
     }
 
+    public int ExtractionCategoriesCount
+    {
+        get => _extractionCategoriesCount;
+        private set => SetProperty(ref _extractionCategoriesCount, value);
+    }
+
+    public int ExtractionVerifiedCount
+    {
+        get => _extractionVerifiedCount;
+        private set => SetProperty(ref _extractionVerifiedCount, value);
+    }
+
+    public int ExtractionIncompleteCount
+    {
+        get => _extractionIncompleteCount;
+        private set => SetProperty(ref _extractionIncompleteCount, value);
+    }
+
+    public int ExtractionDuplicatesAvoidedCount
+    {
+        get => _extractionDuplicatesAvoidedCount;
+        private set => SetProperty(ref _extractionDuplicatesAvoidedCount, value);
+    }
+
+    public string ExtractionBackupLocationText
+    {
+        get => _extractionBackupLocationText;
+        private set
+        {
+            if (SetProperty(ref _extractionBackupLocationText, value))
+            {
+                OnPropertyChanged(nameof(HasExtractionBackupLocation));
+            }
+        }
+    }
+
+    public bool HasExtractionBackupLocation => !string.IsNullOrWhiteSpace(ExtractionBackupLocationText);
+
+    public ObservableCollection<CategoryExtractionSummary> ExtractionCategoryBreakdown { get; }
+    public bool HasCategoryBreakdown => ExtractionCategoryBreakdown.Count > 0;
+
     public bool HasExtractionSummary
     {
         get => _hasExtractionSummary;
@@ -680,7 +727,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
                 : DestinationFolder.TrimEnd('\\');
 
             return PreservePackageStructure
-                ? $@"{basePath}\<Manufacturer>\<Category>\<Package_Folder>\"
+                ? $@"{basePath}\<Computer_Model>\<NN - Category>\<Package_Folder>\ (+ Backup_Info\Manifest.json)"
                 : $@"{basePath}\<Package_Folder>\";
         }
     }
@@ -1109,6 +1156,13 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         ExtractionSucceededCount = 0;
         ExtractionFailedCount = 0;
         ExtractionSkippedCount = 0;
+        ExtractionCategoriesCount = 0;
+        ExtractionVerifiedCount = 0;
+        ExtractionIncompleteCount = 0;
+        ExtractionDuplicatesAvoidedCount = 0;
+        ExtractionBackupLocationText = string.Empty;
+        ExtractionCategoryBreakdown.Clear();
+        OnPropertyChanged(nameof(HasCategoryBreakdown));
         ExtractionSummaryText = $"Extracting {sourcePackages.Count} driver package(s)...";
         ScanProgress = 0;
         ElapsedTimeText = "00:00:00";
@@ -1147,11 +1201,26 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             await timerTask;
             stopwatch.Stop();
 
-            ExtractionTotalCount = result.TotalRequested;
+            ExtractionTotalCount = result.UniquePackagesCount > 0 ? result.UniquePackagesCount : result.TotalRequested;
             ExtractionProcessedCount = result.PackageResults.Count;
             ExtractionSucceededCount = result.SucceededCount;
             ExtractionFailedCount = result.FailedCount;
             ExtractionSkippedCount = result.SkippedCount;
+            ExtractionCategoriesCount = result.CategoryCount;
+            ExtractionVerifiedCount = result.VerifiedCount;
+            ExtractionIncompleteCount = result.IncompleteCount;
+            ExtractionDuplicatesAvoidedCount = result.DuplicatePackagesAvoided;
+            ExtractionBackupLocationText = !string.IsNullOrWhiteSpace(result.BackupRootPath)
+                ? result.BackupRootPath
+                : result.DestinationRoot;
+
+            ExtractionCategoryBreakdown.Clear();
+            foreach (var catSummary in result.CategoryBreakdown)
+            {
+                ExtractionCategoryBreakdown.Add(catSummary);
+            }
+            OnPropertyChanged(nameof(HasCategoryBreakdown));
+
             ExtractionSummaryText = result.SummaryMessage;
             HasExtractionSummary = true;
             ElapsedTimeText = result.Elapsed.ToString(@"hh\:mm\:ss");
@@ -1196,6 +1265,14 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
                 result.FailedCount > 0 ? ActivityLogLevel.Warning : ActivityLogLevel.Info,
                 "Driver Extraction",
                 result.SummaryMessage);
+
+            if (!string.IsNullOrWhiteSpace(result.ManifestPath))
+            {
+                AddActivityLog(
+                    ActivityLogLevel.Info,
+                    "Backup Manifest",
+                    $"Saved Backup_Info/Manifest.json ({result.UniquePackagesCount} unique package(s), {result.AssociatedDevicesCount} device association(s), {result.DuplicatePackagesAvoided} duplicate(s) avoided).");
+            }
 
             OpenBackupFolderCommand.RaiseCanExecuteChanged();
 
