@@ -1,3 +1,4 @@
+using System.IO;
 using ITShopSystemV1.Core.Enums;
 using ITShopSystemV1.Core.Interfaces;
 using ITShopSystemV1.Core.Models;
@@ -154,5 +155,26 @@ public sealed class DriversWorkspaceViewModelTests
         vm.LoadPreviewDataCommand.Execute(null);
         Assert.True(vm.IsPreviewDataLoaded);
         Assert.Equal(5, vm.TotalDriversCount);
+    }
+
+    [Fact]
+    public void CollapsiblePanels_ToggleStatisticsAndFilters_WorkCleanly()
+    {
+        var vm = CreateViewModel();
+
+        Assert.True(vm.IsStatisticsExpanded);
+        Assert.True(vm.IsFiltersExpanded);
+
+        vm.ToggleStatisticsCommand.Execute(null);
+        vm.ToggleFiltersCommand.Execute(null);
+
+        Assert.False(vm.IsStatisticsExpanded);
+        Assert.False(vm.IsFiltersExpanded);
+
+        vm.IsStatisticsExpanded = true;
+        vm.IsFiltersExpanded = true;
+
+        Assert.True(vm.IsStatisticsExpanded);
+        Assert.True(vm.IsFiltersExpanded);
     }
 }

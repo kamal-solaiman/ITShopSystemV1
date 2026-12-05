@@ -42,6 +42,8 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
 
     private DriverPackageItem? _selectedDriver;
     private bool _isDetailsVisible = true;
+    private bool _isStatisticsExpanded = true;
+    private bool _isFiltersExpanded = true;
     private bool _isPreviewDataLoaded;
     private bool _isUpdatingSelectionBatch;
     private string _destinationFolder;
@@ -86,6 +88,8 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         DeselectAllCommand = new RelayCommand(DeselectAllFiltered, () => FilteredDrivers.Count > 0);
         ClearFiltersCommand = new RelayCommand(ClearFilters);
         ToggleDetailsCommand = new RelayCommand(() => IsDetailsVisible = !IsDetailsVisible);
+        ToggleStatisticsCommand = new RelayCommand(() => IsStatisticsExpanded = !IsStatisticsExpanded);
+        ToggleFiltersCommand = new RelayCommand(() => IsFiltersExpanded = !IsFiltersExpanded);
         LoadPreviewDataCommand = new RelayCommand(LoadPreviewData, () => !IsPreviewDataLoaded);
         ClearPreviewDataCommand = new RelayCommand(ClearPreviewData, () => IsPreviewDataLoaded);
         ClearActivityLogCommand = new RelayCommand(() => ActivityLogs.Clear());
@@ -263,6 +267,18 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         set => SetProperty(ref _isDetailsVisible, value);
     }
 
+    public bool IsStatisticsExpanded
+    {
+        get => _isStatisticsExpanded;
+        set => SetProperty(ref _isStatisticsExpanded, value);
+    }
+
+    public bool IsFiltersExpanded
+    {
+        get => _isFiltersExpanded;
+        set => SetProperty(ref _isFiltersExpanded, value);
+    }
+
     public bool IsPreviewDataLoaded
     {
         get => _isPreviewDataLoaded;
@@ -314,6 +330,8 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public RelayCommand DeselectAllCommand { get; }
     public RelayCommand ClearFiltersCommand { get; }
     public RelayCommand ToggleDetailsCommand { get; }
+    public RelayCommand ToggleStatisticsCommand { get; }
+    public RelayCommand ToggleFiltersCommand { get; }
     public RelayCommand LoadPreviewDataCommand { get; }
     public RelayCommand ClearPreviewDataCommand { get; }
     public RelayCommand ClearActivityLogCommand { get; }
