@@ -46,3 +46,14 @@
    - Strictly isolated from host OS driver registries and `CatRoot` trust stores.
    - Reads the offline target's `Windows\System32\Config\SYSTEM` hive (`DriverDatabase\DriverInfFiles`) strictly read-only via `OfflineRegistryHiveReader`, falling back to INF header correlation against `Windows\INF\oem*.inf` if the offline `SYSTEM` hive is dirty or unreadable.
    - Extracts package-local `.cat` / `.sys` signer names via `CryptQueryObject` without calling host `WinVerifyTrust`, and explicitly records offline scope limitations in `DriverScanResult.Limitations`.
+
+## 4. Phase 5 Driver Extraction Engine — Online vs. Offline Isolation & WinPE Notes
+
+1. **Source Read-Only Guarantee**
+   - `DriverExtractionService` opens all source files strictly with `FileAccess.Read` (`FileShare.ReadWrite | FileShare.Delete`), validates that the destination root is never inside the source `WindowsDirectory`, and writes extracted packages exclusively to the user-selected destination using temporary `.itshop_part` files before atomic move.
+2. **Online vs. Offline Extraction Workflows**
+   - **Online (`IsCurrentWindows = true`)**: Enriches standalone INF packages via `WindowsOnlinePackageResolver` (`SetupGetInfDriverStoreLocationW`) when needed, and extracts complete `DriverStore\FileRepository` packages or INF + referenced binaries without requiring Administrator `dism.exe /online /export-driver` CLI elevation.
+   - **Offline / WinPE (`IsCurrentWindows = false`)**: Never invokes `WindowsOnlinePackageResolver` or host `SetupAPI`/`DISM`; resolves package contents strictly from the offline target's `DriverStore\FileRepository` or offline `Windows\INF` + `System32\drivers` / `System32`.
+3. **Integrity & Verification**
+   - `DriverPackageVerifier` validates extracted `.inf` presence, expected `.cat` and `.sys` files, exact byte sizes, and streaming SHA-256 hashes (80 KB buffers for low WinPE memory footprint).
+   - Destination conflicts (`DetectExistingConflicts`) prompt for explicit confirmation (`Overwrite`, `SkipExisting`, or `Cancel`) before overwriting existing files.

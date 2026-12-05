@@ -27,10 +27,13 @@
 - [x] Phase 4 unit & ViewModel integration tests in `ITShopSystemV1.Drivers.Tests`.
 - [ ] **Pending Environment Verification:** Run `dotnet build`, `dotnet test`, and test live/offline driver scanning on Windows with `.NET 10 SDK`.
 
-## Phase 5 — Driver Extraction & Verification
-- Extract All / Selected / Single / By Category / By Manufacturer into `K.IT DriverStore Backup\` hierarchy.
-- Preserve complete packages and original filenames without merging.
-- Verify file presence, size, SHA-256 hash, INF/CAT integrity, and operation statuses (`Success`, `PartialSuccess`, `Failed`, `Skipped`, `VerificationFailed`).
+## Phase 5 — Driver Extraction & Verification (Implemented — Pending Windows Build/UI Verification)
+- [x] Implement `IDriverExtractionService` / `DriverExtractionService` supporting `All`, `Selected`, and `ByCategory` extraction into `<Destination>\<Manufacturer>\<Category>\<Package_Folder>\` (or flat package folder layout).
+- [x] Strictly isolate Online (`WindowsOnlinePackageResolver`) vs. Offline/Manual workflows while keeping source Windows volumes read-only.
+- [x] Verify extracted package completeness (`DriverPackageVerifier`: `.inf`, `.cat`, `.sys`, byte sizes, and streaming SHA-256 hashes), destination disk space, conflict confirmation, and cancellation cleanup.
+- [x] Integrate Section F UI controls (`Extract Selected`, `Extract All`, `Extract Category`, `Cancel Extraction`, `Open Backup Folder`, live counts, and overwrite confirmation) in `DriversWorkspaceViewModel` & `DriversWorkspaceView.xaml`.
+- [x] Add Phase 5 unit & ViewModel tests (`DriverPackageVerifierTests`, `DriverExtractionServiceTests`, `DriversWorkspaceViewModelTests`).
+- [ ] **Pending Environment Verification:** Run `dotnet build`, `dotnet test`, and test live/offline extraction on Windows 10/11 and WinPE with `.NET 10 SDK`.
 
 ## Phase 6 — Reporting
 - Export structured reports in `TXT`, `CSV`, `JSON`, and `HTML` alongside Serilog execution logs.

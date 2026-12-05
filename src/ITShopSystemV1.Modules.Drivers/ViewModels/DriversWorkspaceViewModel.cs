@@ -25,10 +25,12 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private readonly IStorageDiscoveryService _storageDiscoveryService;
     private readonly IWindowsDetectionService _windowsDetectionService;
     private readonly IDriverScanningService _driverScanningService;
+    private readonly IDriverExtractionService _driverExtractionService;
     private readonly IFolderPickerService _folderPickerService;
     private readonly IFolderLauncherService _folderLauncherService;
     private readonly ISaveFilePickerService _saveFilePickerService;
     private readonly IClipboardService _clipboardService;
+    private readonly IUserConfirmationService _userConfirmationService;
 
     private EnvironmentInfo _environmentInfo;
     private DriverScanMode _selectedScanMode = DriverScanMode.CurrentWindows;
@@ -42,8 +44,10 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private CancellationTokenSource? _detectionCts;
     private CancellationTokenSource? _partitionRefreshCts;
     private CancellationTokenSource? _scanCts;
+    private CancellationTokenSource? _extractionCts;
     private bool _isDetecting;
     private bool _isScanning;
+    private bool _isExtracting;
     private bool _hasCompletedInitialDetection;
     private bool _hasCompletedScan;
     private string _lastScannedTargetPath = string.Empty;
@@ -71,6 +75,15 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private string _destinationFolder;
     private bool _preservePackageStructure = true;
     private bool _verifyExtractedFiles = true;
+    private bool _openFolderOnCompletion;
+    private DriverCategory _selectedExtractionCategory = DriverCategory.Display;
+    private int _extractionTotalCount;
+    private int _extractionProcessedCount;
+    private int _extractionSucceededCount;
+    private int _extractionFailedCount;
+    private int _extractionSkippedCount;
+    private bool _hasExtractionSummary;
+    private string _extractionSummaryText = string.Empty;
 
     public DriversWorkspaceViewModel(
         IAppLogger logger,
@@ -78,20 +91,24 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         IStorageDiscoveryService storageDiscoveryService,
         IWindowsDetectionService windowsDetectionService,
         IDriverScanningService driverScanningService,
+        IDriverExtractionService driverExtractionService,
         IFolderPickerService folderPickerService,
         IFolderLauncherService folderLauncherService,
         ISaveFilePickerService saveFilePickerService,
-        IClipboardService clipboardService)
+        IClipboardService clipboardService,
+        IUserConfirmationService userConfirmationService)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _environmentInfoService = environmentInfoService ?? throw new ArgumentNullException(nameof(environmentInfoService));
         _storageDiscoveryService = storageDiscoveryService ?? throw new ArgumentNullException(nameof(storageDiscoveryService));
         _windowsDetectionService = windowsDetectionService ?? throw new ArgumentNullException(nameof(windowsDetectionService));
         _driverScanningService = driverScanningService ?? throw new ArgumentNullException(nameof(driverScanningService));
+        _driverExtractionService = driverExtractionService ?? throw new ArgumentNullException(nameof(driverExtractionService));
         _folderPickerService = folderPickerService ?? throw new ArgumentNullException(nameof(folderPickerService));
         _folderLauncherService = folderLauncherService ?? throw new ArgumentNullException(nameof(folderLauncherService));
         _saveFilePickerService = saveFilePickerService ?? throw new ArgumentNullException(nameof(saveFilePickerService));
         _clipboardService = clipboardService ?? throw new ArgumentNullException(nameof(clipboardService));
+        _userConfirmationService = userConfirmationService ?? throw new ArgumentNullException(nameof(userConfirmationService));
 
         _environmentInfo = _environmentInfoService.GetCurrentEnvironment();
         _destinationFolder = ResolveDefaultDestinationFolder();
@@ -106,6 +123,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         ActivityLogs = new ObservableCollection<ActivityLogEntry>();
 
         CategoryOptions = Enum.GetValues<DriverCategory>();
+        ExtractionCategoryOptions = CategoryOptions.Where(c => c != DriverCategory.All).ToArray();
         StatusOptions =
         [
             DriverAnalysisStatus.All,
@@ -115,18 +133,19 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             DriverAnalysisStatus.Skipped
         ];
 
-        RefreshDetectionCommand = new AsyncRelayCommand(RefreshDetectionAsync, () => !IsDetecting && !IsScanning);
+        RefreshDetectionCommand = new AsyncRelayCommand(RefreshDetectionAsync, () => !IsDetecting && !IsScanning && !IsExtracting);
         CancelDetectionCommand = new RelayCommand(CancelDetection, () => IsDetecting);
-        BrowseWindowsPathCommand = new AsyncRelayCommand(BrowseWindowsPathAsync, () => !IsDetecting && !IsScanning);
-        BrowseDestinationCommand = new RelayCommand(BrowseDestinationFolder);
+        BrowseWindowsPathCommand = new AsyncRelayCommand(BrowseWindowsPathAsync, () => !IsDetecting && !IsScanning && !IsExtracting);
+        BrowseDestinationCommand = new RelayCommand(BrowseDestinationFolder, () => !IsExtracting);
         OpenBackupFolderCommand = new RelayCommand(OpenBackupFolder, () => !string.IsNullOrWhiteSpace(DestinationFolder));
 
         StartScanCommand = new AsyncRelayCommand(StartScanAsync, CanStartScan);
         StopScanCommand = new RelayCommand(StopScan, () => IsScanning);
 
-        // Driver package extraction remains disabled until Phase 5.
-        ExtractAllCommand = new RelayCommand(() => { }, () => false);
-        ExtractSelectedCommand = new RelayCommand(() => { }, () => false);
+        ExtractAllCommand = new AsyncRelayCommand(ExtractAllAsync, () => CanStartExtraction() && AllDrivers.Count > 0);
+        ExtractSelectedCommand = new AsyncRelayCommand(ExtractSelectedAsync, () => CanStartExtraction() && SelectedDriversCount > 0);
+        ExtractByCategoryCommand = new AsyncRelayCommand(ExtractByCategoryAsync, () => CanStartExtraction() && HasPackagesForExtractionCategory());
+        CancelExtractionCommand = new RelayCommand(CancelExtraction, () => IsExtracting);
 
         FilterByStatisticCommand = new RelayCommand(ApplyStatisticFilter);
         SelectAllCommand = new RelayCommand(SelectAllFiltered, () => FilteredDrivers.Count > 0);
@@ -195,10 +214,20 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         {
             if (SetProperty(ref _isScanning, value))
             {
-                StartScanCommand.RaiseCanExecuteChanged();
-                StopScanCommand.RaiseCanExecuteChanged();
-                RefreshDetectionCommand.RaiseCanExecuteChanged();
-                BrowseWindowsPathCommand.RaiseCanExecuteChanged();
+                RaiseOperationCommandStates();
+            }
+        }
+    }
+
+    public bool IsExtracting
+    {
+        get => _isExtracting;
+        private set
+        {
+            if (SetProperty(ref _isExtracting, value))
+            {
+                OnPropertyChanged(nameof(IsExtractionProgressVisible));
+                RaiseOperationCommandStates();
             }
         }
     }
@@ -388,6 +417,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
 
     // Section D: Search & Filters
     public IReadOnlyList<DriverCategory> CategoryOptions { get; }
+    public IReadOnlyList<DriverCategory> ExtractionCategoryOptions { get; }
     public IReadOnlyList<DriverAnalysisStatus> StatusOptions { get; }
     public ObservableCollection<string> ManufacturerOptions { get; }
     public ObservableCollection<string> ArchitectureOptions { get; }
@@ -573,6 +603,74 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         set => SetProperty(ref _verifyExtractedFiles, value);
     }
 
+    public bool OpenFolderOnCompletion
+    {
+        get => _openFolderOnCompletion;
+        set => SetProperty(ref _openFolderOnCompletion, value);
+    }
+
+    public DriverCategory SelectedExtractionCategory
+    {
+        get => _selectedExtractionCategory;
+        set
+        {
+            if (SetProperty(ref _selectedExtractionCategory, value))
+            {
+                ExtractByCategoryCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public int ExtractionTotalCount
+    {
+        get => _extractionTotalCount;
+        private set => SetProperty(ref _extractionTotalCount, value);
+    }
+
+    public int ExtractionProcessedCount
+    {
+        get => _extractionProcessedCount;
+        private set => SetProperty(ref _extractionProcessedCount, value);
+    }
+
+    public int ExtractionSucceededCount
+    {
+        get => _extractionSucceededCount;
+        private set => SetProperty(ref _extractionSucceededCount, value);
+    }
+
+    public int ExtractionFailedCount
+    {
+        get => _extractionFailedCount;
+        private set => SetProperty(ref _extractionFailedCount, value);
+    }
+
+    public int ExtractionSkippedCount
+    {
+        get => _extractionSkippedCount;
+        private set => SetProperty(ref _extractionSkippedCount, value);
+    }
+
+    public bool HasExtractionSummary
+    {
+        get => _hasExtractionSummary;
+        private set
+        {
+            if (SetProperty(ref _hasExtractionSummary, value))
+            {
+                OnPropertyChanged(nameof(IsExtractionProgressVisible));
+            }
+        }
+    }
+
+    public bool IsExtractionProgressVisible => IsExtracting || HasExtractionSummary;
+
+    public string ExtractionSummaryText
+    {
+        get => _extractionSummaryText;
+        private set => SetProperty(ref _extractionSummaryText, value);
+    }
+
     public string BackupStructurePreview
     {
         get
@@ -598,8 +696,10 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public RelayCommand OpenBackupFolderCommand { get; }
     public AsyncRelayCommand StartScanCommand { get; }
     public RelayCommand StopScanCommand { get; }
-    public RelayCommand ExtractAllCommand { get; }
-    public RelayCommand ExtractSelectedCommand { get; }
+    public AsyncRelayCommand ExtractAllCommand { get; }
+    public AsyncRelayCommand ExtractSelectedCommand { get; }
+    public AsyncRelayCommand ExtractByCategoryCommand { get; }
+    public RelayCommand CancelExtractionCommand { get; }
     public RelayCommand FilterByStatisticCommand { get; }
     public RelayCommand SelectAllCommand { get; }
     public RelayCommand DeselectAllCommand { get; }
@@ -628,6 +728,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     {
         CancelPendingDetectionOperations();
         CancelActiveDriverScan();
+        _extractionCts?.Cancel();
         _logger.Debug("Navigating away from Drivers Management workspace.");
         return Task.CompletedTask;
     }
@@ -892,6 +993,250 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         _scanCts?.Cancel();
     }
 
+    private bool CanStartExtraction() => !IsScanning && !IsDetecting && !IsExtracting && HasValidTargetSelected;
+
+    private bool HasPackagesForExtractionCategory() =>
+        AllDrivers.Any(d => d.Category == SelectedExtractionCategory);
+
+    public Task ExtractAllAsync(CancellationToken cancellationToken = default) =>
+        RunExtractionAsync(DriverExtractionMode.All, cancellationToken);
+
+    public Task ExtractSelectedAsync(CancellationToken cancellationToken = default) =>
+        RunExtractionAsync(DriverExtractionMode.Selected, cancellationToken);
+
+    public Task ExtractByCategoryAsync(CancellationToken cancellationToken = default) =>
+        RunExtractionAsync(DriverExtractionMode.ByCategory, cancellationToken);
+
+    private void CancelExtraction()
+    {
+        _extractionCts?.Cancel();
+    }
+
+    private async Task RunExtractionAsync(DriverExtractionMode mode, CancellationToken cancellationToken)
+    {
+        if (IsExtracting || IsScanning)
+        {
+            return;
+        }
+
+        var target = GetActiveWindowsInstallation();
+        if (target is null)
+        {
+            ScanStatusText = "No Valid Target";
+            CurrentOperationText = "Select a valid Windows installation before extracting drivers.";
+            AddActivityLog(ActivityLogLevel.Warning, "Driver Extraction", CurrentOperationText);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(DestinationFolder))
+        {
+            CurrentOperationText = "Select a valid destination folder before extracting drivers.";
+            AddActivityLog(ActivityLogLevel.Warning, "Driver Extraction", CurrentOperationText);
+            return;
+        }
+
+        IReadOnlyList<DriverPackageInfo> sourcePackages = mode switch
+        {
+            DriverExtractionMode.Selected => AllDrivers.Where(d => d.IsSelected).Select(d => d.ToCorePackage()).ToArray(),
+            DriverExtractionMode.ByCategory => AllDrivers
+                .Where(d => d.Category == SelectedExtractionCategory)
+                .Select(d => d.ToCorePackage())
+                .ToArray(),
+            _ => AllDrivers.Select(d => d.ToCorePackage()).ToArray()
+        };
+
+        if (sourcePackages.Count == 0)
+        {
+            CurrentOperationText = mode switch
+            {
+                DriverExtractionMode.Selected => "Select one or more driver packages before extracting.",
+                DriverExtractionMode.ByCategory => $"No scanned drivers belong to category '{SelectedExtractionCategory}'.",
+                _ => "Scan drivers before running extraction."
+            };
+            AddActivityLog(ActivityLogLevel.Warning, "Driver Extraction", CurrentOperationText);
+            return;
+        }
+
+        var coreCategory = mode == DriverExtractionMode.ByCategory
+            ? DriverPackageItem.MapToCoreCategory(SelectedExtractionCategory)
+            : (DriverPackageCategory?)null;
+
+        var initialRequest = new DriverExtractionRequest
+        {
+            TargetWindows = target,
+            Packages = sourcePackages,
+            Mode = mode,
+            CategoryFilter = coreCategory,
+            DestinationRoot = DestinationFolder,
+            PreservePackageStructure = PreservePackageStructure,
+            VerifyExtractedFiles = VerifyExtractedFiles,
+            ExistingBehavior = ExistingDestinationBehavior.FailIfExists
+        };
+
+        var existingConflicts = _driverExtractionService.DetectExistingConflicts(initialRequest);
+        var behavior = ExistingDestinationBehavior.FailIfExists;
+
+        if (existingConflicts.Count > 0)
+        {
+            var choice = _userConfirmationService.ConfirmExistingDestination(
+                existingConflicts.Count,
+                existingConflicts[0]);
+
+            switch (choice)
+            {
+                case ExistingDestinationChoice.Overwrite:
+                    behavior = ExistingDestinationBehavior.OverwriteExisting;
+                    break;
+                case ExistingDestinationChoice.SkipExisting:
+                    behavior = ExistingDestinationBehavior.SkipExisting;
+                    break;
+                default:
+                    CurrentOperationText = "Extraction cancelled to avoid overwriting existing destination files.";
+                    AddActivityLog(ActivityLogLevel.Warning, "Driver Extraction", CurrentOperationText);
+                    return;
+            }
+        }
+
+        var request = initialRequest with { ExistingBehavior = behavior };
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _extractionCts = cts;
+
+        IsExtracting = true;
+        HasExtractionSummary = false;
+        ExtractionTotalCount = sourcePackages.Count;
+        ExtractionProcessedCount = 0;
+        ExtractionSucceededCount = 0;
+        ExtractionFailedCount = 0;
+        ExtractionSkippedCount = 0;
+        ExtractionSummaryText = $"Extracting {sourcePackages.Count} driver package(s)...";
+        ScanProgress = 0;
+        ElapsedTimeText = "00:00:00";
+        ScanStatusText = "Extracting Drivers...";
+        CurrentOperationText = $"Extracting {sourcePackages.Count} package(s) to {DestinationFolder}...";
+
+        AddActivityLog(
+            ActivityLogLevel.Info,
+            "Driver Extraction",
+            $"Starting {mode} extraction ({sourcePackages.Count} package(s), {(target.IsCurrentWindows ? "Online" : "Offline")}) -> {DestinationFolder}");
+
+        var stopwatch = Stopwatch.StartNew();
+        using var timerCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+        var timerTask = RunElapsedTimerAsync(stopwatch, timerCts.Token);
+
+        var progress = new Progress<DriverExtractionProgress>(update =>
+        {
+            ScanProgress = update.Percentage;
+            ExtractionTotalCount = update.TotalCount;
+            ExtractionProcessedCount = update.ProcessedCount;
+            ExtractionSucceededCount = update.SucceededCount;
+            ExtractionFailedCount = update.FailedCount;
+            ExtractionSkippedCount = update.SkippedCount;
+            if (!string.IsNullOrWhiteSpace(update.Message))
+            {
+                CurrentOperationText = update.Message;
+                ExtractionSummaryText = update.Message;
+            }
+        });
+
+        try
+        {
+            var result = await _driverExtractionService.ExtractDriversAsync(request, progress, cts.Token);
+
+            await timerCts.CancelAsync();
+            await timerTask;
+            stopwatch.Stop();
+
+            ExtractionTotalCount = result.TotalRequested;
+            ExtractionProcessedCount = result.PackageResults.Count;
+            ExtractionSucceededCount = result.SucceededCount;
+            ExtractionFailedCount = result.FailedCount;
+            ExtractionSkippedCount = result.SkippedCount;
+            ExtractionSummaryText = result.SummaryMessage;
+            HasExtractionSummary = true;
+            ElapsedTimeText = result.Elapsed.ToString(@"hh\:mm\:ss");
+
+            if (result.WasCancelled || cts.Token.IsCancellationRequested)
+            {
+                ScanStatusText = "Extraction Cancelled";
+                CurrentOperationText = result.SummaryMessage;
+                AddActivityLog(ActivityLogLevel.Warning, "Driver Extraction", result.SummaryMessage);
+                return;
+            }
+
+            ScanProgress = 100;
+            ScanStatusText = result.Status switch
+            {
+                OperationStatus.Success => $"Extracted ({result.SucceededCount})",
+                OperationStatus.PartialSuccess => $"Partial ({result.SucceededCount}/{result.TotalRequested})",
+                OperationStatus.Skipped => $"Skipped ({result.SkippedCount})",
+                _ => "Extraction Failed"
+            };
+            CurrentOperationText = result.SummaryMessage;
+
+            foreach (var warning in result.Warnings.Take(15))
+            {
+                AddActivityLog(ActivityLogLevel.Warning, "Extraction Warning", warning);
+            }
+
+            foreach (var error in result.Errors.Take(25))
+            {
+                AddActivityLog(ActivityLogLevel.Error, "Extraction Error", error);
+            }
+
+            if (result.Errors.Count > 25)
+            {
+                AddActivityLog(
+                    ActivityLogLevel.Error,
+                    "Extraction Error",
+                    $"Additional {result.Errors.Count - 25} error(s) omitted; check log file for full details.");
+            }
+
+            AddActivityLog(
+                result.FailedCount > 0 ? ActivityLogLevel.Warning : ActivityLogLevel.Info,
+                "Driver Extraction",
+                result.SummaryMessage);
+
+            OpenBackupFolderCommand.RaiseCanExecuteChanged();
+
+            if (OpenFolderOnCompletion && result.SucceededCount > 0)
+            {
+                OpenBackupFolder();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            await timerCts.CancelAsync();
+            await timerTask;
+            ScanStatusText = "Extraction Cancelled";
+            CurrentOperationText = "Driver extraction was cancelled by user.";
+            ExtractionSummaryText = CurrentOperationText;
+            HasExtractionSummary = true;
+            AddActivityLog(ActivityLogLevel.Warning, "Driver Extraction", CurrentOperationText);
+        }
+        catch (Exception ex)
+        {
+            await timerCts.CancelAsync();
+            await timerTask;
+            _logger.Error(ex, "Driver extraction failed unexpectedly.");
+            ScanProgress = 0;
+            ScanStatusText = "Extraction Failed";
+            CurrentOperationText = $"Driver extraction failed: {ex.Message}";
+            ExtractionSummaryText = CurrentOperationText;
+            HasExtractionSummary = true;
+            AddActivityLog(ActivityLogLevel.Error, "Driver Extraction", ex.Message);
+        }
+        finally
+        {
+            IsExtracting = false;
+            if (ReferenceEquals(_extractionCts, cts))
+            {
+                _extractionCts = null;
+            }
+            cts.Dispose();
+        }
+    }
+
     private async Task RunElapsedTimerAsync(Stopwatch stopwatch, CancellationToken cancellationToken)
     {
         try
@@ -1108,6 +1453,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         RebuildFacetOptions();
         ApplyFilters();
         NotifyStatistics();
+        RaiseOperationCommandStates();
     }
 
     public void ClearPackages()
@@ -1123,6 +1469,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         SelectAllCommand.RaiseCanExecuteChanged();
         DeselectAllCommand.RaiseCanExecuteChanged();
         OnPropertyChanged(nameof(IsAllFilteredSelected));
+        RaiseOperationCommandStates();
     }
 
     public void SelectAllFiltered()
@@ -1426,6 +1773,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
 
         OnPropertyChanged(nameof(SelectedDriversCount));
         OnPropertyChanged(nameof(IsAllFilteredSelected));
+        ExtractSelectedCommand.RaiseCanExecuteChanged();
     }
 
     private void OnDriverItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -1439,6 +1787,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         {
             OnPropertyChanged(nameof(SelectedDriversCount));
             OnPropertyChanged(nameof(IsAllFilteredSelected));
+            ExtractSelectedCommand.RaiseCanExecuteChanged();
         }
     }
 
@@ -1481,7 +1830,21 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         OnPropertyChanged(nameof(TargetValidationMessage));
         OnPropertyChanged(nameof(HasTargetValidationMessage));
         OnPropertyChanged(nameof(HasValidTargetSelected));
+        RaiseOperationCommandStates();
+    }
+
+    private void RaiseOperationCommandStates()
+    {
+        RefreshDetectionCommand.RaiseCanExecuteChanged();
+        CancelDetectionCommand.RaiseCanExecuteChanged();
+        BrowseWindowsPathCommand.RaiseCanExecuteChanged();
+        BrowseDestinationCommand.RaiseCanExecuteChanged();
         StartScanCommand.RaiseCanExecuteChanged();
+        StopScanCommand.RaiseCanExecuteChanged();
+        ExtractAllCommand.RaiseCanExecuteChanged();
+        ExtractSelectedCommand.RaiseCanExecuteChanged();
+        ExtractByCategoryCommand.RaiseCanExecuteChanged();
+        CancelExtractionCommand.RaiseCanExecuteChanged();
     }
 
     private void NotifyEmptyStateProperties()

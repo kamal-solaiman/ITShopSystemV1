@@ -985,6 +985,11 @@
                                           HorizontalAlignment="Left"
                                           IsChecked="{Binding VerifyExtractedFiles, Mode=TwoWay}"
                                           Margin="0,0,0,8" />
+                                <CheckBox Content="Open destination folder after completion"
+                                          Style="{StaticResource DriversCheckBoxStyle}"
+                                          HorizontalAlignment="Left"
+                                          IsChecked="{Binding OpenFolderOnCompletion, Mode=TwoWay}"
+                                          Margin="0,0,0,8" />
                                 <TextBlock Text="OUTPUT LAYOUT PREVIEW" Style="{StaticResource DriversFieldLabelStyle}" />
                                 <TextBlock Text="{Binding BackupStructurePreview}"
                                            Foreground="{StaticResource DriversTextSecondaryBrush}"
@@ -994,22 +999,83 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Extract by Category -->
+                        <TextBlock Text="EXTRACT BY CATEGORY" Style="{StaticResource DriversFieldLabelStyle}" />
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox Grid.Column="0"
+                                      Style="{StaticResource DriversComboBoxStyle}"
+                                      ItemsSource="{Binding ExtractionCategoryOptions}"
+                                      SelectedItem="{Binding SelectedExtractionCategory}"
+                                      ToolTip="Select a driver category to extract" />
+                            <Button Grid.Column="2"
+                                    Content="Extract Category"
+                                    Style="{StaticResource DriversSecondaryButtonStyle}"
+                                    Command="{Binding ExtractByCategoryCommand}"
+                                    ToolTip="Extract all scanned driver packages matching the selected category" />
+                        </Grid>
+
                         <WrapPanel>
                             <Button Content="Extract Selected"
                                     Style="{StaticResource DriversPrimaryButtonStyle}"
                                     Command="{Binding ExtractSelectedCommand}"
-                                    ToolTip="Extraction engine scheduled for Phase 5"
+                                    ToolTip="Extract only the checked driver packages"
                                     Margin="0,0,8,6" />
                             <Button Content="Extract All"
                                     Style="{StaticResource DriversPrimaryButtonStyle}"
                                     Command="{Binding ExtractAllCommand}"
-                                    ToolTip="Extraction engine scheduled for Phase 5"
+                                    ToolTip="Extract all scanned driver packages"
+                                    Margin="0,0,8,6" />
+                            <Button Content="Cancel Extraction"
+                                    Style="{StaticResource DriversDangerButtonStyle}"
+                                    Command="{Binding CancelExtractionCommand}"
+                                    ToolTip="Cancel the active driver extraction operation"
                                     Margin="0,0,8,6" />
                             <Button Content="Open Backup Folder"
                                     Style="{StaticResource DriversSecondaryButtonStyle}"
                                     Command="{Binding OpenBackupFolderCommand}"
                                     Margin="0,0,0,6" />
                         </WrapPanel>
+
+                        <!-- Extraction Progress & Counts Summary -->
+                        <Border Background="{StaticResource DriversInputBackgroundBrush}"
+                                BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="10,8"
+                                Margin="0,6,0,0"
+                                Visibility="{Binding IsExtractionProgressVisible, Converter={StaticResource DriversBoolToVis}}">
+                            <StackPanel>
+                                <WrapPanel Margin="0,0,0,4">
+                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,0">
+                                        <Run Text="Processed: " />
+                                        <Run Text="{Binding ExtractionProcessedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                        <Run Text="/" />
+                                        <Run Text="{Binding ExtractionTotalCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                    </TextBlock>
+                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,0">
+                                        <Run Text="Succeeded: " />
+                                        <Run Text="{Binding ExtractionSucceededCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#34D399" />
+                                    </TextBlock>
+                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,12,0">
+                                        <Run Text="Failed: " />
+                                        <Run Text="{Binding ExtractionFailedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#F87171" />
+                                    </TextBlock>
+                                    <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5">
+                                        <Run Text="Skipped: " />
+                                        <Run Text="{Binding ExtractionSkippedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#FBBF24" />
+                                    </TextBlock>
+                                </WrapPanel>
+                                <TextBlock Text="{Binding ExtractionSummaryText}"
+                                           Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </Border>
 

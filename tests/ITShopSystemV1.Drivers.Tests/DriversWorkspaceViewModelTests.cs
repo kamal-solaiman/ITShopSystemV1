@@ -117,10 +117,52 @@ public sealed class DriversWorkspaceViewModelTests
 
     private sealed class StubFolderLauncherService(bool succeed) : IFolderLauncherService
     {
+        public int OpenCount { get; private set; }
         public bool TryOpenFolder(string folderPath, out string? errorMessage)
         {
+            OpenCount++;
             errorMessage = succeed ? null : "Folder does not exist.";
             return succeed;
+        }
+    }
+
+    private sealed class StubUserConfirmationService(ExistingDestinationChoice choice) : IUserConfirmationService
+    {
+        public int PromptCount { get; private set; }
+        public ExistingDestinationChoice ConfirmExistingDestination(int conflictCount, string samplePath)
+        {
+            PromptCount++;
+            return choice;
+        }
+    }
+
+    private sealed class StubDriverExtractionService : IDriverExtractionService
+    {
+        public IReadOnlyList<string> ConflictsToReturn { get; set; } = Array.Empty<string>();
+        public DriverExtractionRequest? LastRequest { get; private set; }
+        public Func<DriverExtractionRequest, IProgress<DriverExtractionProgress>?, CancellationToken, Task<DriverExtractionResult>>? ExtractHandler { get; set; }
+
+        public IReadOnlyList<string> DetectExistingConflicts(DriverExtractionRequest request) => ConflictsToReturn;
+
+        public Task<DriverExtractionResult> ExtractDriversAsync(
+            DriverExtractionRequest request,
+            IProgress<DriverExtractionProgress>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            LastRequest = request;
+            if (ExtractHandler is not null)
+            {
+                return ExtractHandler(request, progress, cancellationToken);
+            }
+
+            return Task.FromResult(new DriverExtractionResult
+            {
+                Status = OperationStatus.Success,
+                DestinationRoot = request.DestinationRoot,
+                TotalRequested = request.Packages.Count,
+                SucceededCount = request.Packages.Count,
+                SummaryMessage = $"Extracted {request.Packages.Count} package(s)."
+            });
         }
     }
 
@@ -164,7 +206,10 @@ public sealed class DriversWorkspaceViewModelTests
         string? saveLogPath = null,
         StubClipboardService? clipboard = null,
         StubWindowsDetectionService? detectionService = null,
-        StubDriverScanningService? scanningService = null)
+        StubDriverScanningService? scanningService = null,
+        StubDriverExtractionService? extractionService = null,
+        StubUserConfirmationService? confirmationService = null,
+        StubFolderLauncherService? launcherService = null)
     {
         var detector = detectionService ?? new StubWindowsDetectionService();
         return new DriversWorkspaceViewModel(
@@ -173,10 +218,12 @@ public sealed class DriversWorkspaceViewModelTests
             new StubStorageDiscoveryService(detector.AllResult.Storage),
             detector,
             scanningService ?? new StubDriverScanningService(),
+            extractionService ?? new StubDriverExtractionService(),
             new StubFolderPickerService(pickedFolder),
-            new StubFolderLauncherService(openFolderSucceeds),
+            launcherService ?? new StubFolderLauncherService(openFolderSucceeds),
             new StubSaveFilePickerService(saveLogPath),
-            clipboard ?? new StubClipboardService());
+            clipboard ?? new StubClipboardService(),
+            confirmationService ?? new StubUserConfirmationService(ExistingDestinationChoice.Cancel));
     }
 
     private static IReadOnlyList<DriverPackageItem> CreateExplicitUiTestPackages() =>
@@ -773,5 +820,150 @@ public sealed class DriversWorkspaceViewModelTests
         Assert.False(vm.IsScanning);
         Assert.Equal("Scan Cancelled", vm.ScanStatusText);
         Assert.Empty(vm.AllDrivers);
+    }
+
+    [Fact]
+    public async Task ExtractionCommands_SupportAllSelectedCategoryOverwriteConfirmationAndCancel()
+    {
+        var detectionService = new StubWindowsDetectionService
+        {
+            AllResult = new WindowsDetectionResult
+            {
+                CurrentInstallation = new WindowsInstallation
+                {
+                    Id = "current",
+                    IsCurrentWindows = true,
+                    Confidence = WindowsDetectionConfidence.ValidInstallation,
+                    ConfidenceReason = "Current Windows valid.",
+                    SystemInfo = new WindowsSystemInformation
+                    {
+                        ProductName = "Windows 11",
+                        WindowsDirectory = @"C:\Windows"
+                    }
+                }
+            }
+        };
+
+        var scanningService = new StubDriverScanningService
+        {
+            ScanHandler = (target, _, _) => Task.FromResult(new DriverScanResult
+            {
+                TargetWindowsPath = target.SystemInfo.WindowsDirectory,
+                IsOnlineTarget = true,
+                Packages =
+                [
+                    new DriverPackageInfo
+                    {
+                        Id = "d1",
+                        DriverName = "Display Driver",
+                        InfName = "oem1.inf",
+                        Category = DriverPackageCategory.Display,
+                        Status = DriverPackageStatus.Extractable
+                    },
+                    new DriverPackageInfo
+                    {
+                        Id = "d2",
+                        DriverName = "Network Driver",
+                        InfName = "oem2.inf",
+                        Category = DriverPackageCategory.Network,
+                        Status = DriverPackageStatus.Extractable
+                    }
+                ]
+            })
+        };
+
+        var extractionService = new StubDriverExtractionService();
+        var confirmation = new StubUserConfirmationService(ExistingDestinationChoice.Cancel);
+        var launcher = new StubFolderLauncherService(succeed: true);
+
+        var vm = CreateViewModel(
+            detectionService: detectionService,
+            scanningService: scanningService,
+            extractionService: extractionService,
+            confirmationService: confirmation,
+            launcherService: launcher);
+
+        await vm.RefreshDetectionAsync();
+        await vm.StartScanAsync();
+
+        Assert.True(vm.ExtractAllCommand.CanExecute(null));
+        Assert.False(vm.ExtractSelectedCommand.CanExecute(null));
+        vm.SelectedExtractionCategory = DriverCategory.Display;
+        Assert.True(vm.ExtractByCategoryCommand.CanExecute(null));
+
+        // Conflict + user cancels -> extraction does not invoke ExtractDriversAsync
+        extractionService.ConflictsToReturn = [@"C:\Backup\oem1.inf"];
+        await vm.ExtractAllAsync();
+        Assert.Equal(1, confirmation.PromptCount);
+        Assert.Null(extractionService.LastRequest);
+
+        // No conflicts + Extract Selected + OpenFolderOnCompletion
+        extractionService.ConflictsToReturn = Array.Empty<string>();
+        vm.OpenFolderOnCompletion = true;
+        vm.AllDrivers[0].IsSelected = true;
+        Assert.True(vm.ExtractSelectedCommand.CanExecute(null));
+
+        await vm.ExtractSelectedAsync();
+        Assert.NotNull(extractionService.LastRequest);
+        Assert.Equal(DriverExtractionMode.Selected, extractionService.LastRequest!.Mode);
+        Assert.Single(extractionService.LastRequest.Packages);
+        Assert.Equal(1, vm.ExtractionSucceededCount);
+        Assert.Equal(1, launcher.OpenCount);
+
+        // Extract By Category
+        vm.SelectedExtractionCategory = DriverCategory.Network;
+        await vm.ExtractByCategoryAsync();
+        Assert.Equal(DriverExtractionMode.ByCategory, extractionService.LastRequest!.Mode);
+        Assert.Equal(DriverPackageCategory.Network, extractionService.LastRequest.CategoryFilter);
+    }
+
+    [Fact]
+    public async Task CancelExtractionCommand_CancelsActiveExtractionCleanly()
+    {
+        var extractStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var detectionService = new StubWindowsDetectionService
+        {
+            AllResult = new WindowsDetectionResult
+            {
+                CurrentInstallation = new WindowsInstallation
+                {
+                    Id = "current",
+                    IsCurrentWindows = true,
+                    Confidence = WindowsDetectionConfidence.ValidInstallation,
+                    ConfidenceReason = "Current Windows valid.",
+                    SystemInfo = new WindowsSystemInformation
+                    {
+                        ProductName = "Windows 11",
+                        WindowsDirectory = @"C:\Windows"
+                    }
+                }
+            }
+        };
+
+        var extractionService = new StubDriverExtractionService
+        {
+            ExtractHandler = async (req, _, ct) =>
+            {
+                extractStarted.TrySetResult();
+                await Task.Delay(TimeSpan.FromSeconds(10), ct);
+                return new DriverExtractionResult { DestinationRoot = req.DestinationRoot };
+            }
+        };
+
+        var vm = CreateViewModel(detectionService: detectionService, extractionService: extractionService);
+        await vm.RefreshDetectionAsync();
+        vm.LoadPackages(CreateExplicitUiTestPackages());
+
+        var extractTask = vm.ExtractAllAsync();
+        await extractStarted.Task;
+
+        Assert.True(vm.IsExtracting);
+        Assert.True(vm.CancelExtractionCommand.CanExecute(null));
+
+        vm.CancelExtractionCommand.Execute(null);
+        await extractTask;
+
+        Assert.False(vm.IsExtracting);
+        Assert.Equal("Extraction Cancelled", vm.ScanStatusText);
     }
 }
