@@ -58,3 +58,15 @@
    - `MachineModelResolver` strictly isolates Online (`HKLM\HARDWARE\DESCRIPTION\System\BIOS`) vs. Offline (`Windows\System32\Config\SYSTEM` `SystemInformation`/`ComputerName` read-only) so the live host/WinPE machine identity never leaks into offline backup folder names when inspecting another disk. When offline hardware strings are unavailable or consist of OEM placeholders (`System Product Name`, `To be filled by O.E.M.`), it falls back to the offline `ComputerName` or `Offline_Windows` without fabricating motherboard/model names.
    - `DriverPackageVerifier` validates extracted `.inf` presence, expected `.cat` and `.sys` files, exact byte sizes, and emits streaming SHA-256 `FileHashes` (80 KB buffers for low WinPE memory footprint) persisted into `<Computer_Model>\Backup_Info\Manifest.json`.
    - Destination conflicts (`DetectExistingConflicts`) prompt for explicit confirmation (`Overwrite`, `SkipExisting`, or `Cancel`) before overwriting existing files, while preserving existing non-conflicting category/package folders and merging `Manifest.json`.
+
+## 5. Phase 6 Driver Restoration Engine — Online PnPUtil vs. Offline DISM in WinPE
+
+1. **Online (`IsCurrentWindows = true`)**
+   - Uses `pnputil.exe /add-driver <inf> /install` via `WindowsDriverInstallCommandExecutor` (`InstallOnlinePackageAsync`).
+   - Requires administrator privileges on standard Windows; if PnPUtil returns access denied (`exit code 5` / `740`) or elevation messages, packages are classified as `RequiresAttention`.
+   - Never passes `/force` and never bypasses Windows Driver Signature Enforcement.
+2. **Offline / WinPE (`IsCurrentWindows = false`)**
+   - Uses `dism.exe /English /Image:<root> /Add-Driver /Driver:<inf>` via `WindowsDriverInstallCommandExecutor` (`AddOfflinePackageAsync`) targeting the exact Phase 3 selected offline Windows installation.
+   - Explicitly guards against targeting the currently running host/WinPE `WindowsDirectory` in both `DriverRestorationService` and `WindowsDriverInstallCommandExecutor`.
+   - Never passes `/ForceUnsigned` and never boots, activates, or modifies unrelated Windows installations.
+   - Note for WinPE images: `dism.exe` is included in standard WinPE; offline servicing requires sufficient free space on the target offline volume and write access to the target partition.

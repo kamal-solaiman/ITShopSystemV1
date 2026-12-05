@@ -15,12 +15,12 @@ ITShopSystemV1/
 ├── Directory.Packages.props
 ├── src/
 │   ├── ITShopSystemV1.Core/             # Pure net10.0 contracts, MVVM primitives, models, enums
-│   ├── ITShopSystemV1.Infrastructure/   # Serilog, Environment/WinPE, Storage/Windows Detection, Driver Scanning & Extraction
-│   ├── ITShopSystemV1.Modules.Drivers/  # Self-contained Drivers Management module (UI + Phase 3/4/5 Detection, Scanning & Extraction)
+│   ├── ITShopSystemV1.Infrastructure/   # Serilog, Environment/WinPE, Storage/Windows Detection, Driver Scanning, Extraction & Restoration
+│   ├── ITShopSystemV1.Modules.Drivers/  # Self-contained Drivers Management module (UI + Phase 3/4/5/6 Detection, Scanning, Extraction & Restoration)
 │   └── ITShopSystemV1.App/              # WPF Host Shell, MainWindow, Home hub, Navigation & Window services
 ├── tests/
 │   ├── ITShopSystemV1.Core.Tests/       # Unit tests for MVVM, Navigation, and Module extensibility
-│   └── ITShopSystemV1.Drivers.Tests/    # Unit & integration tests for Drivers UI, Detection, Scanning & Extraction
+│   └── ITShopSystemV1.Drivers.Tests/    # Unit & integration tests for Drivers UI, Detection, Scanning, Extraction & Restoration
 └── Documentation/
     ├── ARCHITECTURE.md
     ├── EXECUTION_PLAN.md

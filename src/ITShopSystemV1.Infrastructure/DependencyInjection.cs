@@ -57,6 +57,12 @@ public static class DependencyInjection
         services.AddSingleton<IBackupManifestWriter, JsonBackupManifestWriter>();
         services.AddSingleton<IDriverExtractionService, DriverExtractionService>();
 
+        // Phase 6: Driver Restoration Engine
+        services.AddSingleton<IDriverBackupReader, DriverBackupReader>();
+        services.AddSingleton<IDriverCompatibilityChecker, DriverCompatibilityChecker>();
+        services.AddSingleton<IDriverInstallCommandExecutor, WindowsDriverInstallCommandExecutor>();
+        services.AddSingleton<IDriverRestorationService, DriverRestorationService>();
+
         return services;
     }
 }

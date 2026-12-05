@@ -36,8 +36,17 @@
 - [x] Add Phase 5 + Refinement unit & ViewModel tests (`DriverPackageVerifierTests`, `DriverExtractionServiceTests`, `DriverClassificationServiceTests`, `MachineModelResolverTests`, `DriversWorkspaceViewModelTests`).
 - [ ] **Pending Environment Verification:** Run `dotnet build`, `dotnet test`, and test live/offline extraction on Windows 10/11 and WinPE with `.NET 10 SDK`.
 
-## Phase 6 — Reporting
-- Export structured reports in `TXT`, `CSV`, `JSON`, and `HTML` alongside Serilog execution logs.
+## Phase 6 — Driver Restoration Engine (Implemented — Pending Windows Build/UI Verification)
+- [x] Implement `IDriverBackupReader` / `DriverBackupReader` to discover and validate backup directories, read `Backup_Info/Manifest.json` (computer model, creation date, source Windows, categories, package count, verification status), verify `.inf`/package files and streaming SHA-256 hashes, and support safe unverified fallback discovery when a manifest is missing or corrupted.
+- [x] Implement `IDriverCompatibilityChecker` / `DriverCompatibilityChecker` evaluating Windows vs. driver architecture, integrity/validation state, metadata & Hardware IDs, digital signature status, and installed driver version downgrade warnings (`Compatible`, `CompatibleWithWarnings`, `Incompatible`, `UnknownCompatibility`).
+- [x] Implement `IDriverInstallCommandExecutor` / `WindowsDriverInstallCommandExecutor` and `IDriverRestorationService` / `DriverRestorationService` supporting:
+  - **Current (Online) Windows**: `pnputil.exe /add-driver <inf> /install` (never bypassing signature enforcement, never passing `/force`, never modifying Windows directories/registry manually).
+  - **Offline Windows**: `dism.exe /English /Image:<root> /Add-Driver /Driver:<inf>` targeting the exact Phase 3 selected offline installation with live-host OS root protection and no `/ForceUnsigned`.
+  - **Restoration Modes**: `Restore All` (compatible & eligible), `Restore Selected`, `Restore by Category`, and `Restore by Device` with package deduplication.
+- [x] Integrate Phase 6 UI cleanly into `DriversWorkspaceViewModel` & `DriversWorkspaceView.xaml` (`Inspect & Extract` / `Restore Backup` switcher sharing Section A Target Selection and Section G Activity Log, explicit confirmation prompt via `IUserConfirmationService.ConfirmDriverRestoration`, progress & cancellation, compatibility badges, and per-package restoration status).
+- [x] Add Phase 6 unit/mock/fixture tests (`DriverBackupReaderTests`, `DriverCompatibilityCheckerTests`, `DriverRestorationServiceTests`, `WindowsDriverInstallCommandExecutorTests`, and `DriversWorkspaceViewModelTests`).
+- [ ] **Pending Environment Verification:** Run `dotnet build`, `dotnet test`, and test real online PnPUtil and offline DISM restoration in a disposable Windows 10/11 / WinPE test environment with `.NET 10 SDK`.
 
-## Phase 7 — Testing & Optimization
-- Comprehensive unit and integration tests (`ITShopSystemV1.Drivers.Tests`), cancellation/error-handling verification, large DriverStore performance tuning, Release build, and WinPE validation.
+## Phase 7 — Reporting, Testing & Optimization
+- Export structured reports in `TXT`, `CSV`, `JSON`, and `HTML` alongside Serilog execution logs.
+- Comprehensive end-to-end Windows/WinPE validation, large DriverStore performance tuning, and Release publishing.

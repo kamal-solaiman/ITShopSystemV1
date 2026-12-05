@@ -126,13 +126,105 @@ public sealed class DriversWorkspaceViewModelTests
         }
     }
 
-    private sealed class StubUserConfirmationService(ExistingDestinationChoice choice) : IUserConfirmationService
+    private sealed class StubUserConfirmationService(
+        ExistingDestinationChoice choice,
+        bool confirmRestoration = true) : IUserConfirmationService
     {
         public int PromptCount { get; private set; }
+        public int RestorePromptCount { get; private set; }
+        public DriverRestorationConfirmationInfo? LastRestorationInfo { get; private set; }
+
         public ExistingDestinationChoice ConfirmExistingDestination(int conflictCount, string samplePath)
         {
             PromptCount++;
             return choice;
+        }
+
+        public bool ConfirmDriverRestoration(DriverRestorationConfirmationInfo info)
+        {
+            RestorePromptCount++;
+            LastRestorationInfo = info;
+            return confirmRestoration;
+        }
+    }
+
+    private sealed class StubDriverRestorationService : IDriverRestorationService
+    {
+        public DriverBackupDiscoveryResult? DiscoveryResult { get; set; }
+        public DriverRestorationOptions? LastOptions { get; private set; }
+        public int RestoreCallCount { get; private set; }
+        public Func<DriverRestorationOptions, IProgress<DriverRestorationProgress>?, CancellationToken, Task<DriverRestorationResult>>? RestoreHandler { get; set; }
+
+        public Task<DriverBackupDiscoveryResult> DiscoverAndValidateBackupAsync(
+            string backupDirectoryPath,
+            bool verifySha256Hashes = true,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (DiscoveryResult is not null)
+            {
+                return Task.FromResult(DiscoveryResult);
+            }
+
+            return Task.FromResult(new DriverBackupDiscoveryResult
+            {
+                BackupRootPath = backupDirectoryPath,
+                ValidationStatus = BackupValidationStatus.Valid,
+                ValidationSummary = "Backup validated.",
+                ComputerModel = "ThinkPad_T14",
+                GeneratedUtc = DateTimeOffset.UtcNow,
+                SourceWindowsPath = @"C:\Windows",
+                IsOnlineSource = true
+            });
+        }
+
+        public IReadOnlyList<DriverRestorationPackagePreview> EvaluateCompatibility(
+            DriverBackupDiscoveryResult discoveryResult,
+            WindowsInstallation targetWindows,
+            IReadOnlyList<DriverPackageInfo>? existingInstalledPackages = null)
+        {
+            return discoveryResult.Packages.Select(p =>
+            {
+                var compatible = string.Equals(p.Architecture, targetWindows.SystemInfo.Architecture, StringComparison.OrdinalIgnoreCase);
+                return new DriverRestorationPackagePreview
+                {
+                    Package = p,
+                    Compatibility = new DriverCompatibilityEvaluation
+                    {
+                        PackageId = p.PackageId,
+                        Status = compatible ? DriverCompatibilityStatus.Compatible : DriverCompatibilityStatus.Incompatible,
+                        IsEligible = p.IsValidForRestoration && compatible,
+                        Summary = compatible ? "Compatible" : "Architecture mismatch",
+                        TargetArchitecture = targetWindows.SystemInfo.Architecture,
+                        DriverArchitecture = p.Architecture
+                    }
+                };
+            }).ToArray();
+        }
+
+        public Task<DriverRestorationResult> RestoreDriversAsync(
+            DriverRestorationOptions options,
+            IProgress<DriverRestorationProgress>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            RestoreCallCount++;
+            LastOptions = options;
+            if (RestoreHandler is not null)
+            {
+                return RestoreHandler(options, progress, cancellationToken);
+            }
+
+            return Task.FromResult(new DriverRestorationResult
+            {
+                OverallStatus = OperationStatus.Success,
+                TargetWindowsPath = options.TargetWindows.SystemInfo.WindowsDirectory,
+                IsOnlineTarget = options.TargetWindows.IsCurrentWindows,
+                Mode = options.Mode,
+                TotalSelected = options.SelectedPackages.Count,
+                InstalledCount = options.TargetWindows.IsCurrentWindows ? options.SelectedPackages.Count : 0,
+                AddedToOfflineImageCount = options.TargetWindows.IsCurrentWindows ? 0 : options.SelectedPackages.Count,
+                SummaryMessage = "Restored drivers."
+            });
         }
     }
 
@@ -208,6 +300,7 @@ public sealed class DriversWorkspaceViewModelTests
         StubWindowsDetectionService? detectionService = null,
         StubDriverScanningService? scanningService = null,
         StubDriverExtractionService? extractionService = null,
+        StubDriverRestorationService? restorationService = null,
         StubUserConfirmationService? confirmationService = null,
         StubFolderLauncherService? launcherService = null)
     {
@@ -219,6 +312,7 @@ public sealed class DriversWorkspaceViewModelTests
             detector,
             scanningService ?? new StubDriverScanningService(),
             extractionService ?? new StubDriverExtractionService(),
+            restorationService ?? new StubDriverRestorationService(),
             new StubFolderPickerService(pickedFolder),
             launcherService ?? new StubFolderLauncherService(openFolderSucceeds),
             new StubSaveFilePickerService(saveLogPath),
@@ -1032,5 +1126,155 @@ public sealed class DriversWorkspaceViewModelTests
         Assert.Equal("01 - Display", vm.ExtractionCategoryBreakdown[0].CategoryFolder);
         Assert.True(vm.HasExtractionBackupLocation);
         Assert.EndsWith("ThinkPad_X1", vm.ExtractionBackupLocationText);
+    }
+
+    [Fact]
+    public async Task RestoreWorkflow_LoadsBackupEvaluatesCompatibilityAndRequiresConfirmationBeforeRestore()
+    {
+        var detectionService = new StubWindowsDetectionService
+        {
+            AllResult = new WindowsDetectionResult
+            {
+                CurrentInstallation = new WindowsInstallation
+                {
+                    Id = "online-win11",
+                    IsCurrentWindows = true,
+                    Confidence = WindowsDetectionConfidence.ValidInstallation,
+                    SystemInfo = new WindowsSystemInformation
+                    {
+                        ProductName = "Windows 11 Pro",
+                        Version = "10.0.22631",
+                        Architecture = "x64",
+                        WindowsDirectory = @"C:\Windows",
+                        SystemDirectory = @"C:\Windows\System32",
+                        InstallationPath = @"C:\Windows"
+                    }
+                }
+            }
+        };
+
+        var restorationService = new StubDriverRestorationService
+        {
+            DiscoveryResult = new DriverBackupDiscoveryResult
+            {
+                BackupRootPath = @"D:\DriverBackups\ThinkPad_X1",
+                ValidationStatus = BackupValidationStatus.Valid,
+                ValidationSummary = "Verified 2 package(s).",
+                ComputerModel = "ThinkPad_X1",
+                GeneratedUtc = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero),
+                SourceWindowsPath = @"C:\Windows",
+                IsOnlineSource = true,
+                UniquePackagesCount = 2,
+                VerifiedPackagesCount = 2,
+                CategoriesCount = 2,
+                Categories =
+                [
+                    new CategoryExtractionSummary { CategoryFolder = "01 - Display", PackageCount = 1 },
+                    new CategoryExtractionSummary { CategoryFolder = "02 - Network", PackageCount = 1 }
+                ],
+                Packages =
+                [
+                    new BackupDiscoveryPackage
+                    {
+                        PackageId = "pkg-display",
+                        DriverName = "Intel Iris Xe Graphics",
+                        Category = DriverPackageCategory.Display,
+                        OriginalInf = "iigd_dch.inf",
+                        InfPath = @"D:\DriverBackups\ThinkPad_X1\01 - Display\iigd_dch\iigd_dch.inf",
+                        FullPackagePath = @"D:\DriverBackups\ThinkPad_X1\01 - Display\iigd_dch",
+                        Architecture = "x64",
+                        Version = "31.0.101.5186",
+                        IsValidForRestoration = true,
+                        IsVerified = true
+                    },
+                    new BackupDiscoveryPackage
+                    {
+                        PackageId = "pkg-arm",
+                        DriverName = "Qualcomm ARM64 Adapter",
+                        Category = DriverPackageCategory.Network,
+                        OriginalInf = "qcwlan.inf",
+                        InfPath = @"D:\DriverBackups\ThinkPad_X1\02 - Network\qcwlan\qcwlan.inf",
+                        FullPackagePath = @"D:\DriverBackups\ThinkPad_X1\02 - Network\qcwlan",
+                        Architecture = "ARM64",
+                        Version = "1.0.0.5",
+                        IsValidForRestoration = true,
+                        IsVerified = true
+                    }
+                ]
+            }
+        };
+
+        var declinedConfirmation = new StubUserConfirmationService(ExistingDestinationChoice.Cancel, confirmRestoration: false);
+        var vm = CreateViewModel(
+            detectionService: detectionService,
+            restorationService: restorationService,
+            confirmationService: declinedConfirmation);
+
+        await vm.RefreshDetectionAsync();
+        vm.ActiveWorkspaceTab = DriversWorkspaceTab.RestoreDrivers;
+        vm.RestoreBackupPath = @"D:\DriverBackups\ThinkPad_X1";
+
+        await vm.LoadBackupAsync();
+
+        Assert.True(vm.IsRestoreTabActive);
+        Assert.Equal("ThinkPad_X1", vm.BackupComputerModelText);
+        Assert.Equal(2, vm.BackupPackagesCount);
+        Assert.Equal(1, vm.CompatibleBackupPackagesCount);
+        Assert.Equal(1, vm.IncompatibleBackupPackagesCount);
+
+        await vm.RestoreAllAsync();
+        Assert.Equal(1, declinedConfirmation.RestorePromptCount);
+        Assert.Equal(0, restorationService.RestoreCallCount);
+
+        var acceptedConfirmation = new StubUserConfirmationService(ExistingDestinationChoice.Cancel, confirmRestoration: true);
+        restorationService.RestoreHandler = (opts, _, _) => Task.FromResult(new DriverRestorationResult
+        {
+            OverallStatus = OperationStatus.PartialSuccess,
+            TargetWindowsPath = opts.TargetWindows.SystemInfo.WindowsDirectory,
+            IsOnlineTarget = true,
+            Mode = opts.Mode,
+            TotalSelected = 2,
+            InstalledCount = 1,
+            SkippedCount = 1,
+            SummaryMessage = "Installed 1, skipped 1 incompatible.",
+            PackageResults =
+            [
+                new DriverPackageRestorationResult
+                {
+                    PackageId = "pkg-display",
+                    OriginalInf = "iigd_dch.inf",
+                    Status = DriverPackageRestorationStatus.Installed,
+                    RestorationMethod = "PnPUtil",
+                    TargetWindowsPath = @"C:\Windows",
+                    ApiResultText = "Driver package added and installed."
+                },
+                new DriverPackageRestorationResult
+                {
+                    PackageId = "pkg-arm",
+                    OriginalInf = "qcwlan.inf",
+                    Status = DriverPackageRestorationStatus.Skipped,
+                    RestorationMethod = "PnPUtil",
+                    TargetWindowsPath = @"C:\Windows",
+                    ErrorDetails = "Incompatible architecture."
+                }
+            ]
+        });
+
+        var vm2 = CreateViewModel(
+            detectionService: detectionService,
+            restorationService: restorationService,
+            confirmationService: acceptedConfirmation);
+
+        await vm2.RefreshDetectionAsync();
+        vm2.RestoreBackupPath = @"D:\DriverBackups\ThinkPad_X1";
+        await vm2.LoadBackupAsync();
+        await vm2.RestoreAllAsync();
+
+        Assert.Equal(1, acceptedConfirmation.RestorePromptCount);
+        Assert.Equal(1, restorationService.RestoreCallCount);
+        Assert.Equal(1, vm2.RestorationInstalledCount);
+        Assert.Equal(1, vm2.RestorationSkippedCount);
+        Assert.Equal(DriverPackageRestorationStatus.Installed, vm2.AllBackupPackages[0].RestorationStatus);
+        Assert.Equal(DriverPackageRestorationStatus.Skipped, vm2.AllBackupPackages[1].RestorationStatus);
     }
 }
