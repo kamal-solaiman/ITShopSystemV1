@@ -26,17 +26,35 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Clean Workspace Header -->
-            <StackPanel Grid.Row="0" Margin="0,0,0,16">
-                <TextBlock Text="{Binding Title}"
-                           Foreground="{StaticResource DriversTextPrimaryBrush}"
-                           FontSize="22"
-                           FontWeight="Bold" />
-                <TextBlock Text="{Binding Subtitle}"
-                           Foreground="{StaticResource DriversTextSecondaryBrush}"
-                           FontSize="12.5"
-                           Margin="0,4,0,0" />
-            </StackPanel>
+            <!-- Clean Workspace Header + Mode Switcher -->
+            <DockPanel Grid.Row="0" Margin="0,0,0,16">
+                <StackPanel DockPanel.Dock="Right"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <RadioButton Content="Inspect &amp; Extract"
+                                 Style="{StaticResource DriversModeRadioStyle}"
+                                 GroupName="DriversWorkspaceTabGroup"
+                                 IsChecked="{Binding ActiveWorkspaceTab, Converter={StaticResource EnumEqualsToBool}, ConverterParameter=InspectAndExtract}"
+                                 Margin="0,0,8,0"
+                                 ToolTip="Scan Windows drivers and create verified backups" />
+                    <RadioButton Content="Restore Backup"
+                                 Style="{StaticResource DriversModeRadioStyle}"
+                                 GroupName="DriversWorkspaceTabGroup"
+                                 IsChecked="{Binding ActiveWorkspaceTab, Converter={StaticResource EnumEqualsToBool}, ConverterParameter=RestoreDrivers}"
+                                 ToolTip="Validate and restore driver packages from a backup into the selected Windows target" />
+                </StackPanel>
+
+                <StackPanel>
+                    <TextBlock Text="{Binding Title}"
+                               Foreground="{StaticResource DriversTextPrimaryBrush}"
+                               FontSize="22"
+                               FontWeight="Bold" />
+                    <TextBlock Text="{Binding Subtitle}"
+                               Foreground="{StaticResource DriversTextSecondaryBrush}"
+                               FontSize="12.5"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </DockPanel>
 
             <!-- Row 1: Section A (Windows Target Selection) + Section B (Scan Controls) -->
             <Grid Grid.Row="1" Margin="0,0,0,14">
@@ -268,8 +286,10 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Section B: Scan Controls -->
-                <Border Grid.Column="2" Style="{StaticResource DriversCardStyle}">
+                <!-- Section B: Scan Controls (Inspect & Extract Mode) -->
+                <Border Grid.Column="2"
+                        Style="{StaticResource DriversCardStyle}"
+                        Visibility="{Binding IsInspectExtractTabActive, Converter={StaticResource DriversBoolToVis}}">
                     <DockPanel LastChildFill="False">
                         <TextBlock DockPanel.Dock="Top"
                                    Text="B. Scan Controls"
@@ -356,10 +376,82 @@
                         </Border>
                     </DockPanel>
                 </Border>
+
+                <!-- Section B (Restore Mode): Backup Source & Validation -->
+                <Border Grid.Column="2"
+                        Style="{StaticResource DriversCardStyle}"
+                        Visibility="{Binding IsRestoreTabActive, Converter={StaticResource DriversBoolToVis}}">
+                    <StackPanel>
+                        <TextBlock Text="B. Backup Source &amp; Validation"
+                                   Style="{StaticResource DriversSectionTitleStyle}"
+                                   Margin="0,0,0,12" />
+
+                        <TextBlock Text="BACKUP DIRECTORY" Style="{StaticResource DriversFieldLabelStyle}" />
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0"
+                                     Style="{StaticResource DriversTextBoxStyle}"
+                                     Text="{Binding RestoreBackupPath, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Root folder containing Backup_Info/Manifest.json and categorized driver packages" />
+                            <Button Grid.Column="2"
+                                    Content="Browse..."
+                                    Style="{StaticResource DriversSecondaryButtonStyle}"
+                                    Command="{Binding BrowseBackupDirectoryCommand}" />
+                        </Grid>
+
+                        <Button Content="Load &amp; Validate Backup"
+                                Style="{StaticResource DriversPrimaryButtonStyle}"
+                                Command="{Binding LoadBackupCommand}"
+                                Margin="0,0,0,12"
+                                ToolTip="Read Backup_Info/Manifest.json, verify package files and SHA-256 hashes, and evaluate target compatibility" />
+
+                        <Border Background="{StaticResource DriversInputBackgroundBrush}"
+                                BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Border DockPanel.Dock="Right"
+                                            Background="#172554"
+                                            BorderBrush="{StaticResource DriversAccentBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="8,2">
+                                        <TextBlock Text="{Binding BackupValidationBadgeText}"
+                                                   Foreground="#93C5FD"
+                                                   FontSize="10.5"
+                                                   FontWeight="SemiBold" />
+                                    </Border>
+                                    <TextBlock Text="VALIDATION STATUS"
+                                               Style="{StaticResource DriversFieldLabelStyle}"
+                                               Margin="0"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <TextBlock Text="{Binding RestorationStatusText}"
+                                           Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                           FontSize="13"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding BackupValidationSummaryText}"
+                                           Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
             </Grid>
 
-            <!-- Row 2: Section C (Clickable Statistics) + Section D (Search & Filters) Side-by-Side & Collapsible -->
-            <Grid Grid.Row="2" Margin="0,0,0,14">
+            <!-- Row 2 (Inspect Mode): Section C (Clickable Statistics) + Section D (Search & Filters) -->
+            <Grid Grid.Row="2"
+                  Margin="0,0,0,14"
+                  Visibility="{Binding IsInspectExtractTabActive, Converter={StaticResource DriversBoolToVis}}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1*" />
                     <ColumnDefinition Width="14" />
@@ -596,10 +688,176 @@
                 </Border>
             </Grid>
 
-            <!-- Row 3: Section E (Driver Packages Table + Details Panel) -->
+            <!-- Row 2 (Restore Mode): Backup Metadata, Compatibility Summary & Filters -->
+            <Grid Grid.Row="2"
+                  Margin="0,0,0,14"
+                  Visibility="{Binding IsRestoreTabActive, Converter={StaticResource DriversBoolToVis}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1*" />
+                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="1.65*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Backup Metadata & Compatibility Counts -->
+                <Border Grid.Column="0" Style="{StaticResource DriversCardStyle}" VerticalAlignment="Top">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <TextBlock DockPanel.Dock="Right"
+                                       Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                       FontSize="11"
+                                       VerticalAlignment="Center">
+                                <Run Text="{Binding BackupPackagesCount, Mode=OneWay}" Foreground="#F8FAFC" FontWeight="SemiBold" />
+                                <Run Text=" Packages" />
+                            </TextBlock>
+                            <TextBlock Text="C. Backup Summary"
+                                       Style="{StaticResource DriversSectionTitleStyle}" />
+                        </DockPanel>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="105" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Model:" Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding BackupComputerModelText}" Foreground="{StaticResource DriversTextPrimaryBrush}" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,4" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Created:" Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding BackupCreatedDateText}" Foreground="{StaticResource DriversTextPrimaryBrush}" FontSize="11.5" Margin="0,0,0,4" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Source OS:" Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding BackupSourceWindowsText}" Foreground="{StaticResource DriversTextPrimaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" Margin="0,0,0,4" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Integrity:" Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" FontSize="11.5">
+                                <Run Text="{Binding BackupVerifiedCount, Mode=OneWay}" Foreground="{StaticResource DriversSuccessBrush}" FontWeight="SemiBold" />
+                                <Run Text=" verified / " Foreground="{StaticResource DriversTextSecondaryBrush}" />
+                                <Run Text="{Binding BackupUnverifiedCount, Mode=OneWay}" Foreground="#F59E0B" FontWeight="SemiBold" />
+                                <Run Text=" unverified" Foreground="{StaticResource DriversTextSecondaryBrush}" />
+                            </TextBlock>
+                        </Grid>
+
+                        <UniformGrid Columns="2" Margin="0,4,0,0">
+                            <Border Background="{StaticResource DriversInputBackgroundBrush}" BorderBrush="{StaticResource DriversCardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,6">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding CompatibleBackupPackagesCount}" Foreground="{StaticResource DriversSuccessBrush}" FontWeight="Bold" FontSize="13" />
+                                    <TextBlock Text="Compatible" Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" />
+                                </DockPanel>
+                            </Border>
+                            <Border Background="{StaticResource DriversInputBackgroundBrush}" BorderBrush="{StaticResource DriversCardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,6">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding WarningBackupPackagesCount}" Foreground="#F59E0B" FontWeight="Bold" FontSize="13" />
+                                    <TextBlock Text="Warnings" Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" />
+                                </DockPanel>
+                            </Border>
+                            <Border Background="{StaticResource DriversInputBackgroundBrush}" BorderBrush="{StaticResource DriversCardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding IncompatibleBackupPackagesCount}" Foreground="{StaticResource DriversDangerBrush}" FontWeight="Bold" FontSize="13" />
+                                    <TextBlock Text="Incompatible" Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" />
+                                </DockPanel>
+                            </Border>
+                            <Border Background="{StaticResource DriversInputBackgroundBrush}" BorderBrush="{StaticResource DriversCardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding UnknownBackupPackagesCount}" Foreground="{StaticResource DriversTextSecondaryBrush}" FontWeight="Bold" FontSize="13" />
+                                    <TextBlock Text="Unknown" Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11.5" />
+                                </DockPanel>
+                            </Border>
+                        </UniformGrid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Restore Search & Filters + Category Chips -->
+                <Border Grid.Column="2" Style="{StaticResource DriversCardStyle}" VerticalAlignment="Top">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <Button DockPanel.Dock="Right"
+                                    Content="Clear Filters"
+                                    Style="{StaticResource DriversSecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    MinHeight="28"
+                                    Command="{Binding ClearRestoreFiltersCommand}" />
+                            <TextBlock Text="D. Search &amp; Filter Backup Packages"
+                                       Style="{StaticResource DriversSectionTitleStyle}"
+                                       VerticalAlignment="Center" />
+                        </DockPanel>
+
+                        <TextBlock Text="SEARCH PACKAGE / INF / DEVICE / HARDWARE ID" Style="{StaticResource DriversFieldLabelStyle}" />
+                        <TextBox Style="{StaticResource DriversTextBoxStyle}"
+                                 Text="{Binding RestoreSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,12" />
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="CATEGORY" Style="{StaticResource DriversFieldLabelStyle}" />
+                                <ComboBox Style="{StaticResource DriversComboBoxStyle}"
+                                          ItemsSource="{Binding CategoryOptions}"
+                                          SelectedItem="{Binding RestoreCategoryFilter}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="COMPATIBILITY" Style="{StaticResource DriversFieldLabelStyle}" />
+                                <ComboBox Style="{StaticResource DriversComboBoxStyle}"
+                                          ItemsSource="{Binding RestoreCompatibilityOptions}"
+                                          SelectedItem="{Binding RestoreCompatibilityFilter}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <ItemsControl ItemsSource="{Binding BackupCategoryBreakdown}"
+                                      Visibility="{Binding HasBackupCategoryBreakdown, Converter={StaticResource DriversBoolToVis}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{StaticResource DriversInputBackgroundBrush}"
+                                            BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="7,3"
+                                            Margin="0,0,6,4">
+                                        <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11">
+                                            <Run Text="{Binding CategoryFolder, Mode=OneWay}" Foreground="#F8FAFC" />
+                                            <Run Text=": " />
+                                            <Run Text="{Binding PackageCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="#60A5FA" />
+                                        </TextBlock>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <Border Background="{StaticResource DriversWarningBannerBgBrush}"
+                                BorderBrush="{StaticResource DriversWarningBannerBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="10,8"
+                                Margin="0,8,0,0"
+                                Visibility="{Binding BackupHasWarnings, Converter={StaticResource DriversBoolToVis}}">
+                            <TextBlock Text="{Binding BackupWarningsText}"
+                                       Foreground="#FDE68A"
+                                       FontSize="11"
+                                       TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Row 3 (Inspect Mode): Section E (Driver Packages Table + Details Panel) -->
             <Border Grid.Row="3"
                     Style="{StaticResource DriversCardStyle}"
-                    Margin="0,0,0,14">
+                    Margin="0,0,0,14"
+                    Visibility="{Binding IsInspectExtractTabActive, Converter={StaticResource DriversBoolToVis}}">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -936,7 +1194,212 @@
                 </Grid>
             </Border>
 
-            <!-- Row 4: Section F (Extraction Controls) + Section G (Collapsible Activity Log) -->
+            <!-- Row 3 (Restore Mode): Backup Driver Packages Table + Compatibility/Result Details -->
+            <Border Grid.Row="3"
+                    Style="{StaticResource DriversCardStyle}"
+                    Margin="0,0,0,14"
+                    Visibility="{Binding IsRestoreTabActive, Converter={StaticResource DriversBoolToVis}}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="340" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,14,0">
+                                <Run Text="Showing " />
+                                <Run Text="{Binding FilteredBackupPackagesCount, Mode=OneWay}" Foreground="#F8FAFC" FontWeight="SemiBold" />
+                                <Run Text=" of " />
+                                <Run Text="{Binding BackupPackagesCount, Mode=OneWay}" Foreground="#F8FAFC" FontWeight="SemiBold" />
+                                <Run Text="  •  " />
+                                <Run Text="{Binding SelectedBackupPackagesCount, Mode=OneWay}" Foreground="#60A5FA" FontWeight="SemiBold" />
+                                <Run Text=" selected" />
+                            </TextBlock>
+
+                            <Button Content="Select All"
+                                    Style="{StaticResource DriversSecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    MinHeight="30"
+                                    Command="{Binding SelectAllBackupPackagesCommand}"
+                                    Margin="0,0,6,0" />
+                            <Button Content="Deselect All"
+                                    Style="{StaticResource DriversSecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    MinHeight="30"
+                                    Command="{Binding DeselectAllBackupPackagesCommand}" />
+                        </StackPanel>
+
+                        <TextBlock Text="E. Backup Driver Packages &amp; Compatibility"
+                                   Style="{StaticResource DriversSectionTitleStyle}"
+                                   VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Grid Grid.Column="0">
+                            <DataGrid Style="{StaticResource DriversDataGridStyle}"
+                                      ItemsSource="{Binding FilteredBackupPackages}"
+                                      SelectedItem="{Binding SelectedBackupPackage, Mode=TwoWay}">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Width="42" CanUserSort="False">
+                                        <DataGridTemplateColumn.Header>
+                                            <CheckBox Style="{StaticResource DriversCheckBoxStyle}"
+                                                      IsChecked="{Binding Data.IsAllFilteredBackupSelected, Source={StaticResource ViewModelProxy}, Mode=TwoWay}" />
+                                        </DataGridTemplateColumn.Header>
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <CheckBox Style="{StaticResource DriversCheckBoxStyle}"
+                                                          IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+
+                                    <DataGridTextColumn Header="Driver / Package" Binding="{Binding DriverName}" Width="1.5*" />
+                                    <DataGridTextColumn Header="Category" Binding="{Binding CategoryDisplay}" Width="100" />
+                                    <DataGridTextColumn Header="INF" Binding="{Binding OriginalInf}" Width="120" />
+                                    <DataGridTextColumn Header="Version" Binding="{Binding VersionDisplay}" Width="105" />
+                                    <DataGridTextColumn Header="Arch" Binding="{Binding ArchitectureDisplay}" Width="70" />
+                                    <DataGridTextColumn Header="Signature" Binding="{Binding SignatureDisplay}" Width="105" />
+                                    <DataGridTextColumn Header="Validation" Binding="{Binding ValidationDisplay}" Width="90" />
+
+                                    <DataGridTemplateColumn Header="Compatibility" Width="140">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#0F172A"
+                                                        BorderBrush="{Binding CompatibilityStatus, Converter={StaticResource CompatibilityStatusToBrush}}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="6,2"
+                                                        HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding CompatibilityDisplay}"
+                                                               Foreground="{Binding CompatibilityStatus, Converter={StaticResource CompatibilityStatusToBrush}}"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+
+                                    <DataGridTemplateColumn Header="Restore Status" Width="130">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#0F172A"
+                                                        BorderBrush="{Binding RestorationStatus, Converter={StaticResource RestorationStatusToBrush}}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="6,2"
+                                                        HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding RestorationStatusDisplay}"
+                                                               Foreground="{Binding RestorationStatus, Converter={StaticResource RestorationStatusToBrush}}"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <Border Background="#CC0F172A"
+                                    CornerRadius="8"
+                                    IsHitTestVisible="False"
+                                    Visibility="{Binding FilteredBackupPackages.Count, Converter={StaticResource DriversIntZeroToVis}}">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="420">
+                                    <TextBlock Text="No Backup Packages Loaded"
+                                               Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                               FontSize="15"
+                                               FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" />
+                                    <TextBlock Text="Select a backup folder in Section B and click Load &amp; Validate Backup to inspect packages, SHA-256 verification, and Windows target compatibility."
+                                               Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                               FontSize="12"
+                                               TextWrapping="Wrap"
+                                               TextAlignment="Center"
+                                               Margin="0,6,0,0" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Backup Package Details Drawer -->
+                        <Border Grid.Column="1"
+                                Width="330"
+                                Margin="14,0,0,0"
+                                Background="{StaticResource DriversInputBackgroundBrush}"
+                                BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="14"
+                                Visibility="{Binding SelectedBackupPackage, Converter={StaticResource DriversNullToVis}}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="BACKUP PACKAGE DETAILS"
+                                               Style="{StaticResource DriversFieldLabelStyle}"
+                                               Foreground="#60A5FA"
+                                               Margin="0,0,0,8" />
+                                    <TextBlock Text="{Binding SelectedBackupPackage.DriverName}"
+                                               Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                               FontSize="14.5"
+                                               FontWeight="Bold"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding SelectedBackupPackage.Provider}"
+                                               Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                               FontSize="12"
+                                               Margin="0,2,0,10" />
+
+                                    <TextBlock Text="COMPATIBILITY SUMMARY" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <TextBlock Text="{Binding SelectedBackupPackage.CompatibilitySummary}"
+                                               Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                               FontSize="11.5"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,10" />
+
+                                    <StackPanel Visibility="{Binding SelectedBackupPackage.HasCompatibilityWarnings, Converter={StaticResource DriversBoolToVis}}"
+                                                Margin="0,0,0,10">
+                                        <TextBlock Text="COMPATIBILITY WARNINGS" Style="{StaticResource DriversFieldLabelStyle}" Foreground="#F59E0B" />
+                                        <TextBlock Text="{Binding SelectedBackupPackage.CompatibilityWarningsText}"
+                                                   Foreground="#FDE68A"
+                                                   FontSize="11"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+
+                                    <TextBlock Text="DEVICES &amp; HARDWARE IDS" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <TextBlock Text="{Binding SelectedBackupPackage.DeviceSummary}"
+                                               Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                               FontSize="11.5"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,10" />
+
+                                    <TextBlock Text="BACKUP PATH" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <TextBlock Text="{Binding SelectedBackupPackage.InfPath}"
+                                               Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                               FontSize="10.5"
+                                               FontFamily="Consolas"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,10" />
+
+                                    <StackPanel Visibility="{Binding SelectedBackupPackage.HasRestorationDetail, Converter={StaticResource DriversBoolToVis}}">
+                                        <TextBlock Text="RESTORATION RESULT" Style="{StaticResource DriversFieldLabelStyle}" />
+                                        <TextBlock Text="{Binding SelectedBackupPackage.RestorationDetail}"
+                                                   Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                                   FontSize="11"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- Row 4: Section F (Extraction OR Restoration Controls) + Section G (Collapsible Activity Log) -->
             <Grid Grid.Row="4">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1*" />
@@ -944,8 +1407,11 @@
                     <ColumnDefinition Width="1.25*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Section F: Extraction Controls -->
-                <Border Grid.Column="0" Style="{StaticResource DriversCardStyle}" VerticalAlignment="Top">
+                <!-- Section F (Inspect Mode): Extraction Controls -->
+                <Border Grid.Column="0"
+                        Style="{StaticResource DriversCardStyle}"
+                        VerticalAlignment="Top"
+                        Visibility="{Binding IsInspectExtractTabActive, Converter={StaticResource DriversBoolToVis}}">
                     <StackPanel>
                         <TextBlock Text="F. Extraction Controls"
                                    Style="{StaticResource DriversSectionTitleStyle}"
@@ -1114,6 +1580,114 @@
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0"
                                            Visibility="{Binding HasExtractionBackupLocation, Converter={StaticResource DriversBoolToVis}}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Section F (Restore Mode): Restoration Controls & Progress -->
+                <Border Grid.Column="0"
+                        Style="{StaticResource DriversCardStyle}"
+                        VerticalAlignment="Top"
+                        Visibility="{Binding IsRestoreTabActive, Converter={StaticResource DriversBoolToVis}}">
+                    <StackPanel>
+                        <TextBlock Text="F. Driver Restoration Controls"
+                                   Style="{StaticResource DriversSectionTitleStyle}"
+                                   Margin="0,0,0,12" />
+
+                        <CheckBox Style="{StaticResource DriversCheckBoxStyle}"
+                                  HorizontalAlignment="Left"
+                                  IsChecked="{Binding SkipOlderDriversOnRestore}"
+                                  Content="Skip backup packages older than installed driver"
+                                  Margin="0,0,0,8" />
+                        <CheckBox Style="{StaticResource DriversCheckBoxStyle}"
+                                  HorizontalAlignment="Left"
+                                  IsChecked="{Binding SkipUnsignedOnRestore}"
+                                  Content="Skip unsigned / missing-catalog packages"
+                                  Margin="0,0,0,8" />
+                        <CheckBox Style="{StaticResource DriversCheckBoxStyle}"
+                                  HorizontalAlignment="Left"
+                                  IsChecked="{Binding VerifySha256OnRestore}"
+                                  Content="Verify SHA-256 package file hashes before restore"
+                                  Margin="0,0,0,12" />
+
+                        <TextBlock Text="CATEGORY RESTORE TARGET" Style="{StaticResource DriversFieldLabelStyle}" />
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox Grid.Column="0"
+                                      Style="{StaticResource DriversComboBoxStyle}"
+                                      ItemsSource="{Binding ExtractionCategoryOptions}"
+                                      SelectedItem="{Binding RestoreSelectedCategory}" />
+                            <Button Grid.Column="2"
+                                    Content="Restore Category"
+                                    Style="{StaticResource DriversSecondaryButtonStyle}"
+                                    Command="{Binding RestoreByCategoryCommand}"
+                                    ToolTip="Restore compatible packages in the selected category (prompts for confirmation)" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0"
+                                    Content="Restore Selected"
+                                    Style="{StaticResource DriversSecondaryButtonStyle}"
+                                    Command="{Binding RestoreSelectedCommand}"
+                                    ToolTip="Restore checked packages to the selected Windows target (prompts for confirmation)" />
+                            <Button Grid.Column="2"
+                                    Content="Restore All"
+                                    Style="{StaticResource DriversPrimaryButtonStyle}"
+                                    Command="{Binding RestoreAllCommand}"
+                                    ToolTip="Restore all eligible &amp; compatible packages to the selected Windows target (prompts for confirmation)" />
+                            <Button Grid.Column="4"
+                                    Content="Cancel"
+                                    Style="{StaticResource DriversDangerButtonStyle}"
+                                    Command="{Binding CancelRestorationCommand}" />
+                        </Grid>
+
+                        <Border Background="{StaticResource DriversInputBackgroundBrush}"
+                                BorderBrush="{StaticResource DriversCardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12,10"
+                                Visibility="{Binding IsRestorationProgressVisible, Converter={StaticResource DriversBoolToVis}}">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Text="{Binding RestorationProgress, StringFormat='{}{0:0}%'}"
+                                               Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding RestorationStatusText}"
+                                               Foreground="{StaticResource DriversTextPrimaryBrush}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold" />
+                                </DockPanel>
+                                <ProgressBar Style="{StaticResource DriversProgressBarStyle}"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="{Binding RestorationProgress, Mode=OneWay}"
+                                             Margin="0,0,0,8" />
+                                <TextBlock Text="{Binding RestorationSummaryText}"
+                                           Foreground="{StaticResource DriversTextSecondaryBrush}"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,6" />
+                                <TextBlock Foreground="{StaticResource DriversTextSecondaryBrush}" FontSize="11">
+                                    <Run Text="Installed: " /><Run Text="{Binding RestorationInstalledCount, Mode=OneWay}" Foreground="{StaticResource DriversSuccessBrush}" FontWeight="SemiBold" />
+                                    <Run Text="  •  Offline Added: " /><Run Text="{Binding RestorationAddedOfflineCount, Mode=OneWay}" Foreground="#38BDF8" FontWeight="SemiBold" />
+                                    <Run Text="  •  Skipped: " /><Run Text="{Binding RestorationSkippedCount, Mode=OneWay}" Foreground="#F59E0B" FontWeight="SemiBold" />
+                                    <Run Text="  •  Attention: " /><Run Text="{Binding RestorationAttentionCount, Mode=OneWay}" Foreground="#FB923C" FontWeight="SemiBold" />
+                                    <Run Text="  •  Failed: " /><Run Text="{Binding RestorationFailedCount, Mode=OneWay}" Foreground="{StaticResource DriversDangerBrush}" FontWeight="SemiBold" />
+                                </TextBlock>
                             </StackPanel>
                         </Border>
                     </StackPanel>

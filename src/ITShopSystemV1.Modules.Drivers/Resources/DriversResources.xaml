@@ -13,6 +13,8 @@
     <conv:DriverStatusToBrushConverter x:Key="DriverStatusToBrush" />
     <conv:ActivityLevelToBrushConverter x:Key="ActivityLevelToBrush" />
     <conv:DetectionConfidenceToBrushConverter x:Key="DetectionConfidenceToBrush" />
+    <conv:CompatibilityStatusToBrushConverter x:Key="CompatibilityStatusToBrush" />
+    <conv:RestorationStatusToBrushConverter x:Key="RestorationStatusToBrush" />
 
     <!-- Module Palette -->
     <SolidColorBrush x:Key="DriversSurfaceBrush" Color="#1E293B" />

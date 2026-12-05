@@ -26,6 +26,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private readonly IWindowsDetectionService _windowsDetectionService;
     private readonly IDriverScanningService _driverScanningService;
     private readonly IDriverExtractionService _driverExtractionService;
+    private readonly IDriverRestorationService _driverRestorationService;
     private readonly IFolderPickerService _folderPickerService;
     private readonly IFolderLauncherService _folderLauncherService;
     private readonly ISaveFilePickerService _saveFilePickerService;
@@ -45,9 +46,13 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private CancellationTokenSource? _partitionRefreshCts;
     private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _extractionCts;
+    private CancellationTokenSource? _restorationCts;
     private bool _isDetecting;
     private bool _isScanning;
     private bool _isExtracting;
+    private bool _isRestoring;
+    private bool _isLoadingBackup;
+    private DriversWorkspaceTab _activeWorkspaceTab = DriversWorkspaceTab.InspectAndExtract;
     private bool _hasCompletedInitialDetection;
     private bool _hasCompletedScan;
     private string _lastScannedTargetPath = string.Empty;
@@ -90,6 +95,30 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private bool _hasExtractionSummary;
     private string _extractionSummaryText = string.Empty;
 
+    // Phase 6: Driver Restoration state
+    private string _restoreBackupPath = string.Empty;
+    private DriverBackupDiscoveryResult? _loadedBackupDiscovery;
+    private BackupPackageItem? _selectedBackupPackage;
+    private string _restoreSearchText = string.Empty;
+    private DriverCategory _restoreCategoryFilter = DriverCategory.All;
+    private string _restoreCompatibilityFilter = DriverFilterCriteria.AllOption;
+    private DriverCategory _restoreSelectedCategory = DriverCategory.Display;
+    private bool _skipOlderDriversOnRestore = true;
+    private bool _skipUnsignedOnRestore = true;
+    private bool _verifySha256OnRestore = true;
+    private bool _isUpdatingBackupSelectionBatch;
+    private double _restorationProgress;
+    private string _restorationStatusText = "Ready";
+    private string _restorationSummaryText = string.Empty;
+    private bool _hasRestorationSummary;
+    private int _restorationTotalCount;
+    private int _restorationProcessedCount;
+    private int _restorationInstalledCount;
+    private int _restorationAddedOfflineCount;
+    private int _restorationSkippedCount;
+    private int _restorationFailedCount;
+    private int _restorationAttentionCount;
+
     public DriversWorkspaceViewModel(
         IAppLogger logger,
         IEnvironmentInfoService environmentInfoService,
@@ -97,6 +126,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         IWindowsDetectionService windowsDetectionService,
         IDriverScanningService driverScanningService,
         IDriverExtractionService driverExtractionService,
+        IDriverRestorationService driverRestorationService,
         IFolderPickerService folderPickerService,
         IFolderLauncherService folderLauncherService,
         ISaveFilePickerService saveFilePickerService,
@@ -109,6 +139,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         _windowsDetectionService = windowsDetectionService ?? throw new ArgumentNullException(nameof(windowsDetectionService));
         _driverScanningService = driverScanningService ?? throw new ArgumentNullException(nameof(driverScanningService));
         _driverExtractionService = driverExtractionService ?? throw new ArgumentNullException(nameof(driverExtractionService));
+        _driverRestorationService = driverRestorationService ?? throw new ArgumentNullException(nameof(driverRestorationService));
         _folderPickerService = folderPickerService ?? throw new ArgumentNullException(nameof(folderPickerService));
         _folderLauncherService = folderLauncherService ?? throw new ArgumentNullException(nameof(folderLauncherService));
         _saveFilePickerService = saveFilePickerService ?? throw new ArgumentNullException(nameof(saveFilePickerService));
@@ -127,6 +158,17 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         SourceOptions = new ObservableCollection<string> { DriverFilterCriteria.AllOption };
         ActivityLogs = new ObservableCollection<ActivityLogEntry>();
         ExtractionCategoryBreakdown = new ObservableCollection<CategoryExtractionSummary>();
+        AllBackupPackages = new ObservableCollection<BackupPackageItem>();
+        FilteredBackupPackages = new ObservableCollection<BackupPackageItem>();
+        BackupCategoryBreakdown = new ObservableCollection<CategoryExtractionSummary>();
+        RestoreCompatibilityOptions =
+        [
+            DriverFilterCriteria.AllOption,
+            "Compatible",
+            "CompatibleWithWarnings",
+            "UnknownCompatibility",
+            "Incompatible"
+        ];
 
         CategoryOptions = Enum.GetValues<DriverCategory>();
         ExtractionCategoryOptions = CategoryOptions.Where(c => c != DriverCategory.All).ToArray();
@@ -139,9 +181,9 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             DriverAnalysisStatus.Skipped
         ];
 
-        RefreshDetectionCommand = new AsyncRelayCommand(RefreshDetectionAsync, () => !IsDetecting && !IsScanning && !IsExtracting);
+        RefreshDetectionCommand = new AsyncRelayCommand(RefreshDetectionAsync, () => !IsDetecting && !IsScanning && !IsExtracting && !IsRestoring);
         CancelDetectionCommand = new RelayCommand(CancelDetection, () => IsDetecting);
-        BrowseWindowsPathCommand = new AsyncRelayCommand(BrowseWindowsPathAsync, () => !IsDetecting && !IsScanning && !IsExtracting);
+        BrowseWindowsPathCommand = new AsyncRelayCommand(BrowseWindowsPathAsync, () => !IsDetecting && !IsScanning && !IsExtracting && !IsRestoring);
         BrowseDestinationCommand = new RelayCommand(BrowseDestinationFolder, () => !IsExtracting);
         OpenBackupFolderCommand = new RelayCommand(OpenBackupFolder, () => !string.IsNullOrWhiteSpace(DestinationFolder));
 
@@ -152,6 +194,16 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         ExtractSelectedCommand = new AsyncRelayCommand(ExtractSelectedAsync, () => CanStartExtraction() && SelectedDriversCount > 0);
         ExtractByCategoryCommand = new AsyncRelayCommand(ExtractByCategoryAsync, () => CanStartExtraction() && HasPackagesForExtractionCategory());
         CancelExtractionCommand = new RelayCommand(CancelExtraction, () => IsExtracting);
+
+        BrowseBackupDirectoryCommand = new AsyncRelayCommand(BrowseBackupDirectoryAsync, () => !IsRestoring && !IsLoadingBackup);
+        LoadBackupCommand = new AsyncRelayCommand(LoadBackupAsync, () => !IsRestoring && !IsLoadingBackup && !string.IsNullOrWhiteSpace(RestoreBackupPath));
+        SelectAllBackupPackagesCommand = new RelayCommand(SelectAllFilteredBackupPackages, () => FilteredBackupPackages.Count > 0);
+        DeselectAllBackupPackagesCommand = new RelayCommand(DeselectAllFilteredBackupPackages, () => FilteredBackupPackages.Count > 0);
+        ClearRestoreFiltersCommand = new RelayCommand(ClearRestoreFilters);
+        RestoreAllCommand = new AsyncRelayCommand(RestoreAllAsync, () => CanStartRestoration() && AllBackupPackages.Count > 0);
+        RestoreSelectedCommand = new AsyncRelayCommand(RestoreSelectedAsync, () => CanStartRestoration() && SelectedBackupPackagesCount > 0);
+        RestoreByCategoryCommand = new AsyncRelayCommand(RestoreByCategoryAsync, () => CanStartRestoration() && HasBackupPackagesForRestoreCategory());
+        CancelRestorationCommand = new RelayCommand(CancelRestoration, () => IsRestoring);
 
         FilterByStatisticCommand = new RelayCommand(ApplyStatisticFilter);
         SelectAllCommand = new RelayCommand(SelectAllFiltered, () => FilteredDrivers.Count > 0);
@@ -168,7 +220,23 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     }
 
     public string Title => "Drivers Management";
-    public string Subtitle => "Detect live or offline Windows installations, inspect drivers, and create verified backups";
+    public string Subtitle => "Detect live or offline Windows installations, inspect, back up, and restore verified drivers";
+
+    public DriversWorkspaceTab ActiveWorkspaceTab
+    {
+        get => _activeWorkspaceTab;
+        set
+        {
+            if (SetProperty(ref _activeWorkspaceTab, value))
+            {
+                OnPropertyChanged(nameof(IsInspectExtractTabActive));
+                OnPropertyChanged(nameof(IsRestoreTabActive));
+            }
+        }
+    }
+
+    public bool IsInspectExtractTabActive => ActiveWorkspaceTab == DriversWorkspaceTab.InspectAndExtract;
+    public bool IsRestoreTabActive => ActiveWorkspaceTab == DriversWorkspaceTab.RestoreDrivers;
 
     // Section A: Windows Target Selection
     public DriverScanMode SelectedScanMode
@@ -233,6 +301,31 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             if (SetProperty(ref _isExtracting, value))
             {
                 OnPropertyChanged(nameof(IsExtractionProgressVisible));
+                RaiseOperationCommandStates();
+            }
+        }
+    }
+
+    public bool IsRestoring
+    {
+        get => _isRestoring;
+        private set
+        {
+            if (SetProperty(ref _isRestoring, value))
+            {
+                OnPropertyChanged(nameof(IsRestorationProgressVisible));
+                RaiseOperationCommandStates();
+            }
+        }
+    }
+
+    public bool IsLoadingBackup
+    {
+        get => _isLoadingBackup;
+        private set
+        {
+            if (SetProperty(ref _isLoadingBackup, value))
+            {
                 RaiseOperationCommandStates();
             }
         }
@@ -732,6 +825,209 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         }
     }
 
+    // Phase 6: Driver Restoration Properties & Collections
+    public ObservableCollection<BackupPackageItem> AllBackupPackages { get; }
+    public ObservableCollection<BackupPackageItem> FilteredBackupPackages { get; }
+    public ObservableCollection<CategoryExtractionSummary> BackupCategoryBreakdown { get; }
+    public IReadOnlyList<string> RestoreCompatibilityOptions { get; }
+
+    public string RestoreBackupPath
+    {
+        get => _restoreBackupPath;
+        set
+        {
+            if (SetProperty(ref _restoreBackupPath, value))
+            {
+                LoadBackupCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public BackupPackageItem? SelectedBackupPackage
+    {
+        get => _selectedBackupPackage;
+        set => SetProperty(ref _selectedBackupPackage, value);
+    }
+
+    public string RestoreSearchText
+    {
+        get => _restoreSearchText;
+        set
+        {
+            if (SetProperty(ref _restoreSearchText, value))
+            {
+                ApplyBackupFilters();
+            }
+        }
+    }
+
+    public DriverCategory RestoreCategoryFilter
+    {
+        get => _restoreCategoryFilter;
+        set
+        {
+            if (SetProperty(ref _restoreCategoryFilter, value))
+            {
+                ApplyBackupFilters();
+            }
+        }
+    }
+
+    public string RestoreCompatibilityFilter
+    {
+        get => _restoreCompatibilityFilter;
+        set
+        {
+            if (SetProperty(ref _restoreCompatibilityFilter, value))
+            {
+                ApplyBackupFilters();
+            }
+        }
+    }
+
+    public DriverCategory RestoreSelectedCategory
+    {
+        get => _restoreSelectedCategory;
+        set
+        {
+            if (SetProperty(ref _restoreSelectedCategory, value))
+            {
+                RestoreByCategoryCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool SkipOlderDriversOnRestore
+    {
+        get => _skipOlderDriversOnRestore;
+        set => SetProperty(ref _skipOlderDriversOnRestore, value);
+    }
+
+    public bool SkipUnsignedOnRestore
+    {
+        get => _skipUnsignedOnRestore;
+        set => SetProperty(ref _skipUnsignedOnRestore, value);
+    }
+
+    public bool VerifySha256OnRestore
+    {
+        get => _verifySha256OnRestore;
+        set => SetProperty(ref _verifySha256OnRestore, value);
+    }
+
+    public bool HasLoadedBackup => _loadedBackupDiscovery is not null;
+    public bool HasBackupCategoryBreakdown => BackupCategoryBreakdown.Count > 0;
+    public string BackupComputerModelText => _loadedBackupDiscovery?.ComputerModel is { Length: > 0 } m ? m : "Not Loaded";
+    public string BackupCreatedDateText => _loadedBackupDiscovery?.GeneratedUtc?.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss") ?? "Unavailable";
+    public string BackupSourceWindowsText => _loadedBackupDiscovery is null
+        ? "Not Loaded"
+        : string.IsNullOrWhiteSpace(_loadedBackupDiscovery.SourceWindowsPath)
+            ? "Unknown"
+            : $"{_loadedBackupDiscovery.SourceWindowsPath} ({(_loadedBackupDiscovery.IsOnlineSource ? "Online" : "Offline")})";
+    public string BackupValidationSummaryText => _loadedBackupDiscovery?.ValidationSummary ?? "Select a backup directory and click Load & Validate Backup.";
+    public string BackupValidationBadgeText => _loadedBackupDiscovery?.ValidationStatus switch
+    {
+        BackupValidationStatus.Valid => "Verified Backup",
+        BackupValidationStatus.ValidWithWarnings => "Valid With Warnings",
+        BackupValidationStatus.MissingManifestFallback => "Unverified (Missing Manifest)",
+        BackupValidationStatus.Invalid => "Invalid Backup",
+        _ => "No Backup Loaded"
+    };
+    public int BackupCategoriesCount => _loadedBackupDiscovery?.CategoriesCount ?? 0;
+    public int BackupPackagesCount => _loadedBackupDiscovery?.UniquePackagesCount ?? 0;
+    public int BackupVerifiedCount => _loadedBackupDiscovery?.VerifiedPackagesCount ?? 0;
+    public int BackupUnverifiedCount => _loadedBackupDiscovery?.IncompleteOrFailedPackagesCount ?? 0;
+    public int FilteredBackupPackagesCount => FilteredBackupPackages.Count;
+    public int SelectedBackupPackagesCount => AllBackupPackages.Count(p => p.IsSelected);
+    public int CompatibleBackupPackagesCount => AllBackupPackages.Count(p => p.CompatibilityStatus == DriverCompatibilityStatus.Compatible);
+    public int WarningBackupPackagesCount => AllBackupPackages.Count(p => p.CompatibilityStatus == DriverCompatibilityStatus.CompatibleWithWarnings);
+    public int IncompatibleBackupPackagesCount => AllBackupPackages.Count(p => p.CompatibilityStatus == DriverCompatibilityStatus.Incompatible);
+    public int UnknownBackupPackagesCount => AllBackupPackages.Count(p => p.CompatibilityStatus == DriverCompatibilityStatus.UnknownCompatibility);
+    public bool BackupHasWarnings => _loadedBackupDiscovery is not null && (_loadedBackupDiscovery.Warnings.Count > 0 || _loadedBackupDiscovery.Errors.Count > 0);
+    public string BackupWarningsText => _loadedBackupDiscovery is null
+        ? string.Empty
+        : string.Join(Environment.NewLine, _loadedBackupDiscovery.Errors.Concat(_loadedBackupDiscovery.Warnings).Take(6));
+
+    public bool IsAllFilteredBackupSelected
+    {
+        get => FilteredBackupPackages.Count > 0 && FilteredBackupPackages.All(p => p.IsSelected);
+        set => SetFilteredBackupSelection(value);
+    }
+
+    public double RestorationProgress
+    {
+        get => _restorationProgress;
+        private set => SetProperty(ref _restorationProgress, value);
+    }
+
+    public string RestorationStatusText
+    {
+        get => _restorationStatusText;
+        private set => SetProperty(ref _restorationStatusText, value);
+    }
+
+    public string RestorationSummaryText
+    {
+        get => _restorationSummaryText;
+        private set => SetProperty(ref _restorationSummaryText, value);
+    }
+
+    public bool HasRestorationSummary
+    {
+        get => _hasRestorationSummary;
+        private set
+        {
+            if (SetProperty(ref _hasRestorationSummary, value))
+            {
+                OnPropertyChanged(nameof(IsRestorationProgressVisible));
+            }
+        }
+    }
+
+    public bool IsRestorationProgressVisible => IsRestoring || HasRestorationSummary;
+
+    public int RestorationTotalCount
+    {
+        get => _restorationTotalCount;
+        private set => SetProperty(ref _restorationTotalCount, value);
+    }
+
+    public int RestorationProcessedCount
+    {
+        get => _restorationProcessedCount;
+        private set => SetProperty(ref _restorationProcessedCount, value);
+    }
+
+    public int RestorationInstalledCount
+    {
+        get => _restorationInstalledCount;
+        private set => SetProperty(ref _restorationInstalledCount, value);
+    }
+
+    public int RestorationAddedOfflineCount
+    {
+        get => _restorationAddedOfflineCount;
+        private set => SetProperty(ref _restorationAddedOfflineCount, value);
+    }
+
+    public int RestorationSkippedCount
+    {
+        get => _restorationSkippedCount;
+        private set => SetProperty(ref _restorationSkippedCount, value);
+    }
+
+    public int RestorationFailedCount
+    {
+        get => _restorationFailedCount;
+        private set => SetProperty(ref _restorationFailedCount, value);
+    }
+
+    public int RestorationAttentionCount
+    {
+        get => _restorationAttentionCount;
+        private set => SetProperty(ref _restorationAttentionCount, value);
+    }
+
     // Section G: Activity Log
     public ObservableCollection<ActivityLogEntry> ActivityLogs { get; }
 
@@ -747,6 +1043,15 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public AsyncRelayCommand ExtractSelectedCommand { get; }
     public AsyncRelayCommand ExtractByCategoryCommand { get; }
     public RelayCommand CancelExtractionCommand { get; }
+    public AsyncRelayCommand BrowseBackupDirectoryCommand { get; }
+    public AsyncRelayCommand LoadBackupCommand { get; }
+    public RelayCommand SelectAllBackupPackagesCommand { get; }
+    public RelayCommand DeselectAllBackupPackagesCommand { get; }
+    public RelayCommand ClearRestoreFiltersCommand { get; }
+    public AsyncRelayCommand RestoreAllCommand { get; }
+    public AsyncRelayCommand RestoreSelectedCommand { get; }
+    public AsyncRelayCommand RestoreByCategoryCommand { get; }
+    public RelayCommand CancelRestorationCommand { get; }
     public RelayCommand FilterByStatisticCommand { get; }
     public RelayCommand SelectAllCommand { get; }
     public RelayCommand DeselectAllCommand { get; }
@@ -776,6 +1081,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         CancelPendingDetectionOperations();
         CancelActiveDriverScan();
         _extractionCts?.Cancel();
+        _restorationCts?.Cancel();
         _logger.Debug("Navigating away from Drivers Management workspace.");
         return Task.CompletedTask;
     }
@@ -1268,6 +1574,11 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
 
             if (!string.IsNullOrWhiteSpace(result.ManifestPath))
             {
+                if (string.IsNullOrWhiteSpace(RestoreBackupPath) && !string.IsNullOrWhiteSpace(result.BackupRootPath))
+                {
+                    RestoreBackupPath = result.BackupRootPath;
+                }
+
                 AddActivityLog(
                     ActivityLogLevel.Info,
                     "Backup Manifest",
@@ -1343,6 +1654,11 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
 
     private void HandleTargetChangedIfNeeded()
     {
+        if (_loadedBackupDiscovery is not null)
+        {
+            RefreshBackupCompatibility();
+        }
+
         if (IsScanning || AllDrivers.Count == 0)
         {
             return;
@@ -1922,6 +2238,14 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         ExtractSelectedCommand.RaiseCanExecuteChanged();
         ExtractByCategoryCommand.RaiseCanExecuteChanged();
         CancelExtractionCommand.RaiseCanExecuteChanged();
+        BrowseBackupDirectoryCommand.RaiseCanExecuteChanged();
+        LoadBackupCommand.RaiseCanExecuteChanged();
+        SelectAllBackupPackagesCommand.RaiseCanExecuteChanged();
+        DeselectAllBackupPackagesCommand.RaiseCanExecuteChanged();
+        RestoreAllCommand.RaiseCanExecuteChanged();
+        RestoreSelectedCommand.RaiseCanExecuteChanged();
+        RestoreByCategoryCommand.RaiseCanExecuteChanged();
+        CancelRestorationCommand.RaiseCanExecuteChanged();
     }
 
     private void NotifyEmptyStateProperties()
@@ -1948,6 +2272,549 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         SaveLogCommand.RaiseCanExecuteChanged();
         CopyLogCommand.RaiseCanExecuteChanged();
         ClearActivityLogCommand.RaiseCanExecuteChanged();
+    }
+
+    // =========================================================================
+    // Phase 6: Driver Restoration Workflow
+    // =========================================================================
+
+    private bool CanStartRestoration() =>
+        !IsDetecting &&
+        !IsScanning &&
+        !IsExtracting &&
+        !IsRestoring &&
+        !IsLoadingBackup &&
+        HasValidTargetSelected &&
+        _loadedBackupDiscovery is not null;
+
+    private bool HasBackupPackagesForRestoreCategory()
+    {
+        var targetCat = DriverPackageItem.MapToCoreCategory(RestoreSelectedCategory);
+        return AllBackupPackages.Any(p => p.Category == targetCat ||
+            (targetCat == DriverPackageCategory.System && p.Category == DriverPackageCategory.Chipset) ||
+            (targetCat == DriverPackageCategory.Other && p.Category is DriverPackageCategory.HID or DriverPackageCategory.Unknown));
+    }
+
+    public async Task BrowseBackupDirectoryAsync(CancellationToken cancellationToken = default)
+    {
+        var initialDir = Directory.Exists(RestoreBackupPath)
+            ? RestoreBackupPath
+            : (Directory.Exists(DestinationFolder) ? DestinationFolder : null);
+
+        var picked = _folderPickerService.PickFolder("Select Driver Backup Folder", initialDir);
+        if (string.IsNullOrWhiteSpace(picked))
+        {
+            return;
+        }
+
+        RestoreBackupPath = picked;
+        await LoadBackupAsync(cancellationToken);
+    }
+
+    public async Task LoadBackupAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsLoadingBackup || IsRestoring || string.IsNullOrWhiteSpace(RestoreBackupPath))
+        {
+            return;
+        }
+
+        IsLoadingBackup = true;
+        RestorationStatusText = "Validating Backup...";
+        HasRestorationSummary = false;
+
+        try
+        {
+            var discovery = await _driverRestorationService.DiscoverAndValidateBackupAsync(
+                RestoreBackupPath,
+                VerifySha256OnRestore,
+                cancellationToken);
+
+            _loadedBackupDiscovery = discovery;
+            if (!string.IsNullOrWhiteSpace(discovery.BackupRootPath))
+            {
+                _restoreBackupPath = discovery.BackupRootPath;
+                OnPropertyChanged(nameof(RestoreBackupPath));
+            }
+
+            BackupCategoryBreakdown.Clear();
+            foreach (var cat in discovery.Categories)
+            {
+                BackupCategoryBreakdown.Add(cat);
+            }
+
+            RefreshBackupCompatibility();
+
+            NotifyBackupMetadataProperties();
+            RestorationStatusText = discovery.ValidationStatus switch
+            {
+                BackupValidationStatus.Valid => $"Backup Ready ({discovery.VerifiedPackagesCount} verified)",
+                BackupValidationStatus.ValidWithWarnings => $"Backup Loaded ({discovery.VerifiedPackagesCount} verified, warnings)",
+                BackupValidationStatus.MissingManifestFallback => $"Unverified Fallback ({discovery.UniquePackagesCount} found)",
+                _ => "Backup Invalid"
+            };
+
+            AddActivityLog(
+                discovery.ValidationStatus == BackupValidationStatus.Valid
+                    ? ActivityLogLevel.Info
+                    : (discovery.ValidationStatus == BackupValidationStatus.Invalid ? ActivityLogLevel.Error : ActivityLogLevel.Warning),
+                "Backup Discovery",
+                discovery.ValidationSummary);
+
+            foreach (var err in discovery.Errors.Take(10))
+            {
+                AddActivityLog(ActivityLogLevel.Error, "Backup Validation", err);
+            }
+
+            foreach (var warn in discovery.Warnings.Take(10))
+            {
+                AddActivityLog(ActivityLogLevel.Warning, "Backup Validation", warn);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            RestorationStatusText = "Backup Load Cancelled";
+            AddActivityLog(ActivityLogLevel.Warning, "Backup Discovery", "Backup validation cancelled.");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Failed to load and validate backup directory '{Path}'.", RestoreBackupPath);
+            RestorationStatusText = "Backup Load Failed";
+            AddActivityLog(ActivityLogLevel.Error, "Backup Discovery", $"Failed loading backup: {ex.Message}");
+        }
+        finally
+        {
+            IsLoadingBackup = false;
+            RaiseOperationCommandStates();
+        }
+    }
+
+    private void RefreshBackupCompatibility()
+    {
+        DetachBackupSelectionHandlers();
+        AllBackupPackages.Clear();
+
+        if (_loadedBackupDiscovery is null)
+        {
+            FilteredBackupPackages.Clear();
+            SelectedBackupPackage = null;
+            NotifyBackupMetadataProperties();
+            return;
+        }
+
+        var target = GetActiveWindowsInstallation();
+        if (target is null)
+        {
+            foreach (var pkg in _loadedBackupDiscovery.Packages)
+            {
+                var item = new BackupPackageItem { SourcePackage = pkg };
+                item.ApplyCompatibility(new DriverCompatibilityEvaluation
+                {
+                    PackageId = pkg.PackageId,
+                    Status = DriverCompatibilityStatus.UnknownCompatibility,
+                    IsEligible = pkg.IsValidForRestoration,
+                    Summary = "Select a valid Windows target in Section A to evaluate compatibility.",
+                    DriverArchitecture = pkg.Architecture
+                });
+                item.PropertyChanged += OnBackupItemPropertyChanged;
+                AllBackupPackages.Add(item);
+            }
+        }
+        else
+        {
+            var existingCore = string.Equals(_lastScannedTargetPath, target.SystemInfo.WindowsDirectory, StringComparison.OrdinalIgnoreCase)
+                ? AllDrivers.Select(d => d.ToCorePackage()).ToArray()
+                : null;
+
+            var previews = _driverRestorationService.EvaluateCompatibility(_loadedBackupDiscovery, target, existingCore);
+            foreach (var preview in previews)
+            {
+                var item = BackupPackageItem.FromPreview(preview);
+                item.PropertyChanged += OnBackupItemPropertyChanged;
+                AllBackupPackages.Add(item);
+            }
+        }
+
+        ApplyBackupFilters();
+        NotifyBackupMetadataProperties();
+        RaiseOperationCommandStates();
+    }
+
+    private void ApplyBackupFilters()
+    {
+        var previousId = SelectedBackupPackage?.PackageId;
+        FilteredBackupPackages.Clear();
+
+        var search = RestoreSearchText?.Trim() ?? string.Empty;
+        var hasSearch = !string.IsNullOrWhiteSpace(search);
+
+        foreach (var item in AllBackupPackages)
+        {
+            if (RestoreCategoryFilter != DriverCategory.All)
+            {
+                var filterCat = DriverPackageItem.MapToCoreCategory(RestoreCategoryFilter);
+                var matchesCat = item.Category == filterCat ||
+                    (filterCat == DriverPackageCategory.System && item.Category == DriverPackageCategory.Chipset) ||
+                    (filterCat == DriverPackageCategory.Other && item.Category is DriverPackageCategory.HID or DriverPackageCategory.Unknown);
+                if (!matchesCat)
+                {
+                    continue;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(RestoreCompatibilityFilter) &&
+                !string.Equals(RestoreCompatibilityFilter, DriverFilterCriteria.AllOption, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(item.CompatibilityStatus.ToString(), RestoreCompatibilityFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (hasSearch)
+            {
+                var matchesText =
+                    item.DriverName.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                    item.OriginalInf.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                    item.Provider.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                    item.SourcePackage.AssociatedDeviceDescriptions.Any(d => d.Contains(search, StringComparison.OrdinalIgnoreCase)) ||
+                    item.SourcePackage.AssociatedHardwareIds.Any(h => h.Contains(search, StringComparison.OrdinalIgnoreCase));
+                if (!matchesText)
+                {
+                    continue;
+                }
+            }
+
+            FilteredBackupPackages.Add(item);
+        }
+
+        SelectedBackupPackage = previousId is not null
+            ? FilteredBackupPackages.FirstOrDefault(p => p.PackageId == previousId)
+            : FilteredBackupPackages.FirstOrDefault();
+
+        OnPropertyChanged(nameof(FilteredBackupPackagesCount));
+        OnPropertyChanged(nameof(IsAllFilteredBackupSelected));
+        SelectAllBackupPackagesCommand.RaiseCanExecuteChanged();
+        DeselectAllBackupPackagesCommand.RaiseCanExecuteChanged();
+    }
+
+    public void SelectAllFilteredBackupPackages()
+    {
+        SetFilteredBackupSelection(true);
+    }
+
+    public void DeselectAllFilteredBackupPackages()
+    {
+        SetFilteredBackupSelection(false);
+    }
+
+    public void ClearRestoreFilters()
+    {
+        _restoreSearchText = string.Empty;
+        _restoreCategoryFilter = DriverCategory.All;
+        _restoreCompatibilityFilter = DriverFilterCriteria.AllOption;
+        OnPropertyChanged(nameof(RestoreSearchText));
+        OnPropertyChanged(nameof(RestoreCategoryFilter));
+        OnPropertyChanged(nameof(RestoreCompatibilityFilter));
+        ApplyBackupFilters();
+    }
+
+    private void SetFilteredBackupSelection(bool isSelected)
+    {
+        _isUpdatingBackupSelectionBatch = true;
+        try
+        {
+            foreach (var item in FilteredBackupPackages)
+            {
+                item.IsSelected = isSelected;
+            }
+        }
+        finally
+        {
+            _isUpdatingBackupSelectionBatch = false;
+        }
+
+        OnPropertyChanged(nameof(SelectedBackupPackagesCount));
+        OnPropertyChanged(nameof(IsAllFilteredBackupSelected));
+        RestoreSelectedCommand.RaiseCanExecuteChanged();
+    }
+
+    private void OnBackupItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_isUpdatingBackupSelectionBatch)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(BackupPackageItem.IsSelected))
+        {
+            OnPropertyChanged(nameof(SelectedBackupPackagesCount));
+            OnPropertyChanged(nameof(IsAllFilteredBackupSelected));
+            RestoreSelectedCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private void DetachBackupSelectionHandlers()
+    {
+        foreach (var item in AllBackupPackages)
+        {
+            item.PropertyChanged -= OnBackupItemPropertyChanged;
+        }
+    }
+
+    public Task RestoreAllAsync(CancellationToken cancellationToken = default) =>
+        RunRestorationAsync(DriverRestorationMode.All, cancellationToken);
+
+    public Task RestoreSelectedAsync(CancellationToken cancellationToken = default) =>
+        RunRestorationAsync(DriverRestorationMode.Selected, cancellationToken);
+
+    public Task RestoreByCategoryAsync(CancellationToken cancellationToken = default) =>
+        RunRestorationAsync(DriverRestorationMode.ByCategory, cancellationToken);
+
+    private void CancelRestoration()
+    {
+        _restorationCts?.Cancel();
+    }
+
+    private async Task RunRestorationAsync(DriverRestorationMode mode, CancellationToken cancellationToken)
+    {
+        if (IsRestoring || IsLoadingBackup || IsScanning || IsExtracting)
+        {
+            return;
+        }
+
+        var target = GetActiveWindowsInstallation();
+        if (target is null)
+        {
+            RestorationStatusText = "No Valid Target";
+            AddActivityLog(ActivityLogLevel.Warning, "Driver Restoration", "Select a valid Windows installation in Section A before restoring.");
+            return;
+        }
+
+        if (_loadedBackupDiscovery is null || AllBackupPackages.Count == 0)
+        {
+            RestorationStatusText = "No Backup Loaded";
+            AddActivityLog(ActivityLogLevel.Warning, "Driver Restoration", "Load and validate a driver backup before restoring.");
+            return;
+        }
+
+        var candidateItems = mode switch
+        {
+            DriverRestorationMode.Selected => AllBackupPackages.Where(p => p.IsSelected).ToArray(),
+            DriverRestorationMode.ByCategory => AllBackupPackages.Where(p =>
+            {
+                var targetCat = DriverPackageItem.MapToCoreCategory(RestoreSelectedCategory);
+                return p.Category == targetCat ||
+                       (targetCat == DriverPackageCategory.System && p.Category == DriverPackageCategory.Chipset) ||
+                       (targetCat == DriverPackageCategory.Other && p.Category is DriverPackageCategory.HID or DriverPackageCategory.Unknown);
+            }).ToArray(),
+            _ => AllBackupPackages.ToArray()
+        };
+
+        if (candidateItems.Length == 0)
+        {
+            var msg = mode == DriverRestorationMode.Selected
+                ? "Select at least one backup package before starting restoration."
+                : "No backup packages matched the selected restoration scope.";
+            AddActivityLog(ActivityLogLevel.Warning, "Driver Restoration", msg);
+            return;
+        }
+
+        var incompatibleCount = candidateItems.Count(p => p.CompatibilityStatus == DriverCompatibilityStatus.Incompatible);
+        var warningItems = candidateItems
+            .SelectMany(p => p.CompatibilityWarnings.Select(w => $"{p.OriginalInf}: {w}"))
+            .ToArray();
+
+        var methodDisplay = target.IsCurrentWindows
+            ? "PnPUtil (pnputil.exe /add-driver /install)"
+            : $"DISM Offline Servicing (/Image:{Directory.GetParent(target.SystemInfo.WindowsDirectory.TrimEnd('\\', '/'))?.FullName} /Add-Driver)";
+
+        var confirmed = _userConfirmationService.ConfirmDriverRestoration(new DriverRestorationConfirmationInfo
+        {
+            TargetWindowsDisplay = target.DisplayName,
+            TargetWindowsPath = target.SystemInfo.WindowsDirectory,
+            IsOnlineTarget = target.IsCurrentWindows,
+            RestorationMethod = methodDisplay,
+            PackageCount = candidateItems.Length,
+            WarningCount = warningItems.Length,
+            IncompatibleSkippedCount = incompatibleCount,
+            SampleWarnings = warningItems.Length > 0 ? string.Join(Environment.NewLine, warningItems.Take(3)) : string.Empty
+        });
+
+        if (!confirmed)
+        {
+            AddActivityLog(ActivityLogLevel.Info, "Driver Restoration", "Driver restoration cancelled at confirmation prompt.");
+            return;
+        }
+
+        foreach (var item in candidateItems)
+        {
+            item.RestorationStatus = DriverPackageRestorationStatus.Pending;
+            item.RestorationDetail = string.Empty;
+        }
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _restorationCts = cts;
+
+        IsRestoring = true;
+        HasRestorationSummary = false;
+        RestorationProgress = 0;
+        RestorationStatusText = target.IsCurrentWindows ? "Restoring Drivers..." : "Adding to Offline Image...";
+        RestorationTotalCount = candidateItems.Length;
+        RestorationProcessedCount = 0;
+        RestorationInstalledCount = 0;
+        RestorationAddedOfflineCount = 0;
+        RestorationSkippedCount = 0;
+        RestorationFailedCount = 0;
+        RestorationAttentionCount = 0;
+        RestorationSummaryText = $"Starting {mode} restoration ({candidateItems.Length} package(s))...";
+
+        AddActivityLog(
+            ActivityLogLevel.Info,
+            "Driver Restoration",
+            $"Starting {mode} restoration -> {target.SystemInfo.WindowsDirectory} ({(target.IsCurrentWindows ? "Online PnPUtil" : "Offline DISM")}).");
+
+        var existingCore = string.Equals(_lastScannedTargetPath, target.SystemInfo.WindowsDirectory, StringComparison.OrdinalIgnoreCase)
+            ? AllDrivers.Select(d => d.ToCorePackage()).ToArray()
+            : Array.Empty<DriverPackageInfo>();
+
+        var options = new DriverRestorationOptions
+        {
+            BackupRootPath = _loadedBackupDiscovery.BackupRootPath,
+            TargetWindows = target,
+            Mode = mode,
+            SelectedPackages = candidateItems.Select(i => i.SourcePackage).ToArray(),
+            CategoryFilter = mode == DriverRestorationMode.ByCategory
+                ? DriverPackageItem.MapToCoreCategory(RestoreSelectedCategory)
+                : null,
+            ExistingInstalledPackages = existingCore,
+            SkipOlderDrivers = SkipOlderDriversOnRestore,
+            SkipUnsignedOrInvalid = SkipUnsignedOnRestore,
+            RequireSha256Verification = VerifySha256OnRestore
+        };
+
+        var progress = new Progress<DriverRestorationProgress>(update =>
+        {
+            RestorationProgress = update.Percentage;
+            RestorationTotalCount = update.TotalCount;
+            RestorationProcessedCount = update.ProcessedCount;
+            RestorationInstalledCount = update.InstalledCount;
+            RestorationAddedOfflineCount = update.AddedOfflineCount;
+            RestorationSkippedCount = update.SkippedCount;
+            RestorationFailedCount = update.FailedCount;
+            RestorationAttentionCount = update.RequiresAttentionCount;
+            if (!string.IsNullOrWhiteSpace(update.Message))
+            {
+                RestorationSummaryText = update.Message;
+            }
+        });
+
+        try
+        {
+            var result = await _driverRestorationService.RestoreDriversAsync(options, progress, cts.Token);
+
+            var byId = AllBackupPackages.ToDictionary(p => p.PackageId, StringComparer.OrdinalIgnoreCase);
+            foreach (var pkgResult in result.PackageResults)
+            {
+                if (byId.TryGetValue(pkgResult.PackageId, out var row))
+                {
+                    row.RestorationStatus = pkgResult.Status;
+                    row.RestorationDetail = !string.IsNullOrWhiteSpace(pkgResult.ErrorDetails)
+                        ? pkgResult.ErrorDetails
+                        : (!string.IsNullOrWhiteSpace(pkgResult.ApiResultText)
+                            ? pkgResult.ApiResultText
+                            : (pkgResult.Warnings.Count > 0 ? string.Join("; ", pkgResult.Warnings) : pkgResult.RestorationMethod));
+                }
+            }
+
+            RestorationTotalCount = result.TotalSelected;
+            RestorationProcessedCount = result.PackageResults.Count;
+            RestorationInstalledCount = result.InstalledCount;
+            RestorationAddedOfflineCount = result.AddedToOfflineImageCount;
+            RestorationSkippedCount = result.SkippedCount;
+            RestorationFailedCount = result.FailedCount;
+            RestorationAttentionCount = result.RequiresAttentionCount;
+            RestorationSummaryText = result.SummaryMessage;
+            HasRestorationSummary = true;
+
+            if (result.WasCancelled || cts.Token.IsCancellationRequested)
+            {
+                RestorationStatusText = "Restoration Cancelled";
+                AddActivityLog(ActivityLogLevel.Warning, "Driver Restoration", result.SummaryMessage);
+                return;
+            }
+
+            RestorationProgress = 100;
+            RestorationStatusText = result.OverallStatus switch
+            {
+                OperationStatus.Success => target.IsCurrentWindows
+                    ? $"Installed ({result.InstalledCount})"
+                    : $"Added Offline ({result.AddedToOfflineImageCount})",
+                OperationStatus.PartialSuccess => "Partial Success",
+                OperationStatus.Skipped => $"Skipped ({result.SkippedCount})",
+                _ => "Restoration Failed"
+            };
+
+            foreach (var warning in result.Warnings.Take(15))
+            {
+                AddActivityLog(ActivityLogLevel.Warning, "Restoration Warning", warning);
+            }
+
+            foreach (var error in result.Errors.Take(20))
+            {
+                AddActivityLog(ActivityLogLevel.Error, "Restoration Error", error);
+            }
+
+            AddActivityLog(
+                result.FailedCount > 0 ? ActivityLogLevel.Warning : ActivityLogLevel.Info,
+                "Driver Restoration",
+                result.SummaryMessage);
+        }
+        catch (OperationCanceledException)
+        {
+            RestorationStatusText = "Restoration Cancelled";
+            RestorationSummaryText = "Driver restoration was cancelled by user.";
+            HasRestorationSummary = true;
+            AddActivityLog(ActivityLogLevel.Warning, "Driver Restoration", RestorationSummaryText);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Driver restoration failed unexpectedly.");
+            RestorationProgress = 0;
+            RestorationStatusText = "Restoration Failed";
+            RestorationSummaryText = $"Driver restoration failed: {ex.Message}";
+            HasRestorationSummary = true;
+            AddActivityLog(ActivityLogLevel.Error, "Driver Restoration", ex.Message);
+        }
+        finally
+        {
+            IsRestoring = false;
+            if (ReferenceEquals(_restorationCts, cts))
+            {
+                _restorationCts = null;
+            }
+            cts.Dispose();
+        }
+    }
+
+    private void NotifyBackupMetadataProperties()
+    {
+        OnPropertyChanged(nameof(HasLoadedBackup));
+        OnPropertyChanged(nameof(HasBackupCategoryBreakdown));
+        OnPropertyChanged(nameof(BackupComputerModelText));
+        OnPropertyChanged(nameof(BackupCreatedDateText));
+        OnPropertyChanged(nameof(BackupSourceWindowsText));
+        OnPropertyChanged(nameof(BackupValidationSummaryText));
+        OnPropertyChanged(nameof(BackupValidationBadgeText));
+        OnPropertyChanged(nameof(BackupCategoriesCount));
+        OnPropertyChanged(nameof(BackupPackagesCount));
+        OnPropertyChanged(nameof(BackupVerifiedCount));
+        OnPropertyChanged(nameof(BackupUnverifiedCount));
+        OnPropertyChanged(nameof(FilteredBackupPackagesCount));
+        OnPropertyChanged(nameof(SelectedBackupPackagesCount));
+        OnPropertyChanged(nameof(CompatibleBackupPackagesCount));
+        OnPropertyChanged(nameof(WarningBackupPackagesCount));
+        OnPropertyChanged(nameof(IncompatibleBackupPackagesCount));
+        OnPropertyChanged(nameof(UnknownBackupPackagesCount));
+        OnPropertyChanged(nameof(BackupHasWarnings));
+        OnPropertyChanged(nameof(BackupWarningsText));
     }
 
     private static string ResolveDefaultDestinationFolder()
