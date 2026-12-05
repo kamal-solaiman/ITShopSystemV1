@@ -14,15 +14,18 @@
 - [x] Add `ITShopSystemV1.Drivers.Tests` covering preview filtering, search, row selection, details toggle, and manual Windows folder browsing.
 - [ ] **Pending Environment Verification:** Run `dotnet build`, `dotnet test`, and visually verify `DriversWorkspaceView` / `DriversWindow` on Windows with `.NET 10 SDK`.
 
-## Phase 3 — Windows Detection
-- Storage disk/partition enumeration (GPT/MBR, HDD/SSD/NVMe/USB, volumes without drive letters).
-- Automatic and manual Windows installation detection (`SYSTEM`, `SOFTWARE`, `DriverStore`, `INF`, Edition/Version/Build/Architecture).
-- Live Current Windows Mode vs Offline Windows Mode.
+## Phase 3 — Windows Detection (Implemented — Pending Windows Build/UI Verification)
+- [x] Storage disk/partition enumeration (GPT/MBR, HDD/SSD/NVMe/USB, volumes without drive letters).
+- [x] Automatic and manual Windows installation detection (`SYSTEM`, `SOFTWARE`, `DriverStore`, `INF`, Edition/Version/Build/Architecture).
+- [x] Live Current Windows Mode vs Offline Windows Mode.
+- [ ] **Pending Environment Verification:** Run `dotnet test` and verify live/offline storage & registry detection on Windows 10/11 and WinPE.
 
-## Phase 4 — Driver Scanning Engine
-- `DriverStore\FileRepository`, `Windows\INF`, `Windows\System32\drivers`, DriverDatabase/Registry correlation.
-- Custom INF parser + catalog/signature/architecture metadata extraction.
-- Extensible classification engine (Display, Audio, Network, Bluetooth, Chipset, Storage, USB, HID, Keyboard, Mouse, Printer, Camera, Monitor, System, Firmware, Other).
+## Phase 4 — Driver Scanning Engine (Implemented — Pending Windows Build/UI Verification)
+- [x] Read-only `DriverStore\FileRepository`, `Windows\INF`, and online/offline `DriverDatabase\DriverInfFiles` correlation (`DriverScanningService`).
+- [x] Custom multi-encoding INF parser (`WindowsInfParser`), PE/folder/INF architecture detection, and read-only `CryptQueryObject`/`WinVerifyTrust` signature inspector (`CatalogSignatureInspector`).
+- [x] Extensible classification engine (`DriverClassificationService`) and ViewModel Scan/Refresh/Cancel/Progress/Source-filter integration.
+- [x] Phase 4 unit & ViewModel integration tests in `ITShopSystemV1.Drivers.Tests`.
+- [ ] **Pending Environment Verification:** Run `dotnet build`, `dotnet test`, and test live/offline driver scanning on Windows with `.NET 10 SDK`.
 
 ## Phase 5 — Driver Extraction & Verification
 - Extract All / Selected / Single / By Category / By Manufacturer into `K.IT DriverStore Backup\` hierarchy.
