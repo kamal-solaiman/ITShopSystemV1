@@ -12,6 +12,7 @@
     <conv:EnumEqualsToBoolConverter x:Key="EnumEqualsToBool" />
     <conv:DriverStatusToBrushConverter x:Key="DriverStatusToBrush" />
     <conv:ActivityLevelToBrushConverter x:Key="ActivityLevelToBrush" />
+    <conv:DetectionConfidenceToBrushConverter x:Key="DetectionConfidenceToBrush" />
 
     <!-- Module Palette -->
     <SolidColorBrush x:Key="DriversSurfaceBrush" Color="#1E293B" />

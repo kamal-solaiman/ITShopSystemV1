@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using ITShopSystemV1.Core.Common;
+using ITShopSystemV1.Core.Enums;
 using ITShopSystemV1.Core.Interfaces;
 using ITShopSystemV1.Core.Models;
 using ITShopSystemV1.Core.Mvvm;
@@ -12,14 +13,16 @@ using ITShopSystemV1.Modules.Drivers.Models;
 namespace ITShopSystemV1.Modules.Drivers.ViewModels;
 
 /// <summary>
-/// ViewModel driving the refined Drivers Management workspace.
-/// Coordinates target selection, scan status, clickable statistics, multi-facet filtering,
-/// package selection, details inspection, extraction options, and the collapsible Activity Log.
+/// ViewModel driving the Drivers Management workspace.
+/// Coordinates real storage discovery, current/offline Windows detection, manual folder validation,
+/// scan status, clickable statistics, multi-facet filtering, package details, extraction options, and Activity Log.
 /// </summary>
 public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableViewModel
 {
     private readonly IAppLogger _logger;
     private readonly IEnvironmentInfoService _environmentInfoService;
+    private readonly IStorageDiscoveryService _storageDiscoveryService;
+    private readonly IWindowsDetectionService _windowsDetectionService;
     private readonly IFolderPickerService _folderPickerService;
     private readonly IFolderLauncherService _folderLauncherService;
     private readonly ISaveFilePickerService _saveFilePickerService;
@@ -29,12 +32,21 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private DriverScanMode _selectedScanMode = DriverScanMode.CurrentWindows;
     private StoragePartitionItem? _selectedPartition;
     private WindowsInstallationItem? _selectedInstallation;
+    private WindowsInstallationItem? _currentInstallation;
+    private WindowsInstallationItem? _manualInstallation;
+    private List<WindowsInstallationItem> _allOfflineInstallations = [];
     private string _manualWindowsPath = string.Empty;
+
+    private CancellationTokenSource? _detectionCts;
+    private CancellationTokenSource? _partitionRefreshCts;
+    private bool _isDetecting;
+    private bool _hasCompletedInitialDetection;
+    private bool _suppressPartitionChangeHandler;
 
     private double _scanProgress;
     private string _elapsedTimeText = "00:00:00";
-    private string _scanStatusText = "Not Started";
-    private string _currentOperationText = "Scanning engine scheduled for Phase 4";
+    private string _scanStatusText = "Ready";
+    private string _currentOperationText = "Windows detection ready — driver scanning scheduled for Phase 4";
 
     private string _searchText = string.Empty;
     private DriverCategory _selectedCategory = DriverCategory.All;
@@ -57,6 +69,8 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public DriversWorkspaceViewModel(
         IAppLogger logger,
         IEnvironmentInfoService environmentInfoService,
+        IStorageDiscoveryService storageDiscoveryService,
+        IWindowsDetectionService windowsDetectionService,
         IFolderPickerService folderPickerService,
         IFolderLauncherService folderLauncherService,
         ISaveFilePickerService saveFilePickerService,
@@ -64,6 +78,8 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _environmentInfoService = environmentInfoService ?? throw new ArgumentNullException(nameof(environmentInfoService));
+        _storageDiscoveryService = storageDiscoveryService ?? throw new ArgumentNullException(nameof(storageDiscoveryService));
+        _windowsDetectionService = windowsDetectionService ?? throw new ArgumentNullException(nameof(windowsDetectionService));
         _folderPickerService = folderPickerService ?? throw new ArgumentNullException(nameof(folderPickerService));
         _folderLauncherService = folderLauncherService ?? throw new ArgumentNullException(nameof(folderLauncherService));
         _saveFilePickerService = saveFilePickerService ?? throw new ArgumentNullException(nameof(saveFilePickerService));
@@ -91,11 +107,13 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             DriverAnalysisStatus.Skipped
         ];
 
-        BrowseWindowsPathCommand = new RelayCommand(BrowseWindowsPath);
+        RefreshDetectionCommand = new AsyncRelayCommand(RefreshDetectionAsync, () => !IsDetecting);
+        CancelDetectionCommand = new RelayCommand(CancelDetection, () => IsDetecting);
+        BrowseWindowsPathCommand = new AsyncRelayCommand(BrowseWindowsPathAsync, () => !IsDetecting);
         BrowseDestinationCommand = new RelayCommand(BrowseDestinationFolder);
         OpenBackupFolderCommand = new RelayCommand(OpenBackupFolder, () => !string.IsNullOrWhiteSpace(DestinationFolder));
 
-        // Engine-dependent actions remain disabled until Phases 4 & 5.
+        // Driver package scanning/extraction commands remain disabled until Phases 4 & 5.
         StartScanCommand = new RelayCommand(() => { }, () => false);
         StopScanCommand = new RelayCommand(() => { }, () => false);
         ExtractAllCommand = new RelayCommand(() => { }, () => false);
@@ -113,12 +131,10 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         SaveLogCommand = new RelayCommand(SaveActivityLog, () => ActivityLogs.Count > 0);
         CopyLogCommand = new RelayCommand(CopyActivityLog, () => ActivityLogs.Count > 0);
         ClearActivityLogCommand = new RelayCommand(ClearActivityLog, () => ActivityLogs.Count > 0);
-
-        InitializeOfflinePlaceholders();
     }
 
     public string Title => "Drivers Management";
-    public string Subtitle => "Inspect, filter, and prepare Windows driver package backups";
+    public string Subtitle => "Detect live or offline Windows installations, inspect drivers, and create verified backups";
 
     // Section A: Windows Target Selection
     public DriverScanMode SelectedScanMode
@@ -135,6 +151,11 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
                     ActivityLogLevel.Info,
                     "Target Selection",
                     $"Target mode set to {(value == DriverScanMode.CurrentWindows ? "Current Windows" : "Offline Windows")}.");
+
+                if (value == DriverScanMode.OfflineWindows && !_hasCompletedInitialDetection && !IsDetecting)
+                {
+                    _ = RefreshDetectionAsync();
+                }
             }
         }
     }
@@ -142,13 +163,33 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public bool IsCurrentWindowsMode => SelectedScanMode == DriverScanMode.CurrentWindows;
     public bool IsOfflineModeSelected => SelectedScanMode == DriverScanMode.OfflineWindows;
 
+    public bool IsDetecting
+    {
+        get => _isDetecting;
+        private set
+        {
+            if (SetProperty(ref _isDetecting, value))
+            {
+                RefreshDetectionCommand.RaiseCanExecuteChanged();
+                CancelDetectionCommand.RaiseCanExecuteChanged();
+                BrowseWindowsPathCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
     public ObservableCollection<StoragePartitionItem> AvailablePartitions { get; }
     public ObservableCollection<WindowsInstallationItem> AvailableInstallations { get; }
 
     public StoragePartitionItem? SelectedPartition
     {
         get => _selectedPartition;
-        set => SetProperty(ref _selectedPartition, value);
+        set
+        {
+            if (SetProperty(ref _selectedPartition, value) && !_suppressPartitionChangeHandler)
+            {
+                _ = RefreshInstallationsForSelectedPartitionAsync(value);
+            }
+        }
     }
 
     public WindowsInstallationItem? SelectedInstallation
@@ -169,45 +210,114 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         set => SetProperty(ref _manualWindowsPath, value);
     }
 
-    public string HostRuntimeModeText => _environmentInfo.IsWinPE ? "WinPE" : _environmentInfo.Mode.ToString();
+    public string HostRuntimeModeText => (_currentInstallation?.IsWinPE ?? _environmentInfo.IsWinPE)
+        ? "WinPE"
+        : _environmentInfo.Mode.ToString();
+
     public string HostPrivilegeText => _environmentInfo.IsElevated ? "Administrator" : "Standard User";
     public string HostOperatingSystemText => _environmentInfo.OperatingSystemDescription;
     public string HostArchitectureText => _environmentInfo.Architecture;
 
     public string SelectedWindowsEdition => IsCurrentWindowsMode
-        ? _environmentInfo.OperatingSystemDescription
-        : (SelectedInstallation?.WindowsEdition ?? "Pending Detection");
+        ? (_currentInstallation?.WindowsEdition ?? "Not Detected")
+        : (SelectedInstallation?.WindowsEdition ?? "Not Detected");
 
     public string SelectedWindowsVersion => IsCurrentWindowsMode
-        ? "Pending Detection"
+        ? (_currentInstallation?.Version ?? "Not Detected")
         : (SelectedInstallation?.Version ?? "Not Detected");
 
     public string SelectedWindowsBuild => IsCurrentWindowsMode
-        ? "Pending Detection"
+        ? (_currentInstallation?.Build ?? "Not Detected")
         : (SelectedInstallation?.Build ?? "Not Detected");
 
     public string SelectedWindowsArchitecture => IsCurrentWindowsMode
-        ? _environmentInfo.Architecture
+        ? (_currentInstallation?.Architecture ?? "Not Detected")
         : (SelectedInstallation?.Architecture ?? "Not Detected");
 
-    public string SelectedWindowsPartition
+    public string SelectedWindowsPartition => IsCurrentWindowsMode
+        ? (_currentInstallation?.Partition ?? "Not Detected")
+        : (SelectedInstallation?.Partition ?? SelectedPartition?.DisplayName ?? "Not Detected");
+
+    public string SelectedWindowsPath => IsCurrentWindowsMode
+        ? (_currentInstallation?.WindowsPath ?? "Not Detected")
+        : (SelectedInstallation?.WindowsPath ?? "Not Detected");
+
+    public WindowsDetectionConfidence ActiveTargetConfidence
     {
         get
         {
-            if (!IsCurrentWindowsMode)
+            if (IsCurrentWindowsMode)
             {
-                return SelectedInstallation?.Partition ?? "Not Detected";
+                return _currentInstallation?.Confidence ?? WindowsDetectionConfidence.Unavailable;
             }
 
-            var currentPath = ResolveCurrentWindowsDirectory();
-            var root = Path.GetPathRoot(currentPath)?.TrimEnd('\\');
-            return string.IsNullOrWhiteSpace(root) ? "Not Detected" : root;
+            if (SelectedInstallation is not null)
+            {
+                return SelectedInstallation.Confidence;
+            }
+
+            if (SelectedPartition is not null && !SelectedPartition.IsAccessible)
+            {
+                return WindowsDetectionConfidence.Unavailable;
+            }
+
+            return WindowsDetectionConfidence.NotAWindowsInstallation;
         }
     }
 
-    public string SelectedWindowsPath => IsCurrentWindowsMode
-        ? ResolveCurrentWindowsDirectory()
-        : (SelectedInstallation?.WindowsPath ?? "Not Detected");
+    public string ActiveTargetConfidenceDisplay => ActiveTargetConfidence switch
+    {
+        WindowsDetectionConfidence.ValidInstallation => "Valid Windows Installation",
+        WindowsDetectionConfidence.PossibleInstallation => "Possible Windows Installation",
+        WindowsDetectionConfidence.IncompleteInstallation => "Incomplete Installation",
+        WindowsDetectionConfidence.NotAWindowsInstallation => "No Windows Installation",
+        WindowsDetectionConfidence.AccessDenied => "Access Denied",
+        _ => "Unavailable"
+    };
+
+    public string TargetValidationMessage
+    {
+        get
+        {
+            if (IsDetecting)
+            {
+                return "Detecting storage devices and Windows installations...";
+            }
+
+            if (IsCurrentWindowsMode)
+            {
+                return _currentInstallation is not null
+                    ? _currentInstallation.ConfidenceReason
+                    : (_hasCompletedInitialDetection
+                        ? "Live Windows installation details could not be detected on this platform."
+                        : "Awaiting Windows detection.");
+            }
+
+            if (SelectedInstallation is not null)
+            {
+                return SelectedInstallation.ConfidenceReason;
+            }
+
+            if (SelectedPartition is not null)
+            {
+                return !SelectedPartition.IsAccessible
+                    ? (!string.IsNullOrWhiteSpace(SelectedPartition.AccessibilityNote)
+                        ? SelectedPartition.AccessibilityNote
+                        : "Selected partition has no accessible filesystem path.")
+                    : "No Windows installation detected on the selected partition. Choose another partition or click Browse...";
+            }
+
+            return AvailablePartitions.Count == 0 && _hasCompletedInitialDetection
+                ? "No storage partitions discovered. Click Refresh or Browse... to select a Windows folder manually."
+                : "Select a partition or click Browse... to choose an offline Windows folder.";
+        }
+    }
+
+    public bool HasTargetValidationMessage => !string.IsNullOrWhiteSpace(TargetValidationMessage);
+
+    public bool HasValidTargetSelected => IsCurrentWindowsMode
+        ? (_currentInstallation?.IsUsable ?? false)
+        : (SelectedInstallation?.IsUsable ?? false);
 
     // Section B: Scan Controls
     public double ScanProgress
@@ -399,7 +509,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         : "No Matching Driver Packages";
 
     public string EmptyTableMessage => AllDrivers.Count == 0
-        ? "Driver discovery and INF scanning will be enabled in Phase 4. Select a Windows target above to prepare your workspace."
+        ? "Driver discovery and INF scanning will be enabled in Phase 4. Select a validated Windows target above."
         : "No driver packages match the active search or filter criteria. Adjust filters or click Reset.";
 
     // Section F: Extraction Controls
@@ -452,7 +562,9 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public ObservableCollection<ActivityLogEntry> ActivityLogs { get; }
 
     // Commands
-    public RelayCommand BrowseWindowsPathCommand { get; }
+    public AsyncRelayCommand RefreshDetectionCommand { get; }
+    public RelayCommand CancelDetectionCommand { get; }
+    public AsyncRelayCommand BrowseWindowsPathCommand { get; }
     public RelayCommand BrowseDestinationCommand { get; }
     public RelayCommand OpenBackupFolderCommand { get; }
     public RelayCommand StartScanCommand { get; }
@@ -471,28 +583,275 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public RelayCommand CopyLogCommand { get; }
     public RelayCommand ClearActivityLogCommand { get; }
 
-    public Task OnNavigatedToAsync(object? parameter = null, CancellationToken cancellationToken = default)
+    public async Task OnNavigatedToAsync(object? parameter = null, CancellationToken cancellationToken = default)
     {
         _environmentInfo = _environmentInfoService.GetCurrentEnvironment();
         OnPropertyChanged(nameof(HostRuntimeModeText));
         OnPropertyChanged(nameof(HostPrivilegeText));
         OnPropertyChanged(nameof(HostOperatingSystemText));
         OnPropertyChanged(nameof(HostArchitectureText));
-        NotifySelectedTargetProperties();
 
         _logger.Information("Navigated to Drivers Management workspace in {Mode} mode.", _environmentInfo.Mode);
-        return Task.CompletedTask;
+        await RefreshDetectionAsync(cancellationToken);
     }
 
     public Task OnNavigatedFromAsync(CancellationToken cancellationToken = default)
     {
+        CancelPendingDetectionOperations();
         _logger.Debug("Navigating away from Drivers Management workspace.");
         return Task.CompletedTask;
     }
 
+    public async Task RefreshDetectionAsync(CancellationToken cancellationToken = default)
+    {
+        CancelPendingDetectionOperations();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _detectionCts = cts;
+
+        IsDetecting = true;
+        ScanStatusText = "Detecting Windows...";
+        ScanProgress = 0;
+        CurrentOperationText = "Discovering storage partitions and Windows installations...";
+        NotifySelectedTargetProperties();
+
+        var progress = new Progress<WindowsDetectionProgress>(update =>
+        {
+            ScanProgress = update.Percentage;
+            if (!string.IsNullOrWhiteSpace(update.Message))
+            {
+                CurrentOperationText = update.Message;
+            }
+        });
+
+        try
+        {
+            var result = await _windowsDetectionService.DetectAllAsync(progress, cts.Token);
+            if (result.WasCancelled || cts.Token.IsCancellationRequested)
+            {
+                ScanStatusText = "Detection Cancelled";
+                CurrentOperationText = "Windows detection was cancelled.";
+                AddActivityLog(ActivityLogLevel.Warning, "Windows Detection", "Detection was cancelled.");
+                return;
+            }
+
+            _currentInstallation = result.CurrentInstallation is not null
+                ? WindowsInstallationItem.FromCore(result.CurrentInstallation)
+                : null;
+
+            _allOfflineInstallations = result.OfflineInstallations
+                .Select(WindowsInstallationItem.FromCore)
+                .ToList();
+
+            AvailablePartitions.Clear();
+            foreach (var partition in result.Storage.Partitions)
+            {
+                AvailablePartitions.Add(StoragePartitionItem.FromCore(partition));
+            }
+
+            var preferredPartition = PickPreferredOfflinePartition();
+            _suppressPartitionChangeHandler = true;
+            try
+            {
+                SelectedPartition = preferredPartition;
+            }
+            finally
+            {
+                _suppressPartitionChangeHandler = false;
+            }
+
+            PopulateInstallationsForPartition(preferredPartition, _allOfflineInstallations);
+
+            _hasCompletedInitialDetection = true;
+            ScanProgress = 100;
+            ScanStatusText = "Detection Complete";
+            CurrentOperationText = $"Detected {AvailablePartitions.Count} partition(s), {_allOfflineInstallations.Count} offline Windows candidate(s). Driver scanning scheduled for Phase 4.";
+
+            OnPropertyChanged(nameof(HostRuntimeModeText));
+            NotifySelectedTargetProperties();
+
+            foreach (var warning in result.Warnings)
+            {
+                AddActivityLog(ActivityLogLevel.Warning, "Storage Discovery", warning);
+            }
+
+            foreach (var error in result.Errors)
+            {
+                AddActivityLog(ActivityLogLevel.Error, "Windows Detection", error);
+            }
+
+            AddActivityLog(
+                ActivityLogLevel.Info,
+                "Windows Detection",
+                $"Current OS: {(_currentInstallation?.DisplayName ?? "Not Detected")}. Offline candidates: {_allOfflineInstallations.Count}.");
+        }
+        catch (OperationCanceledException)
+        {
+            ScanStatusText = "Detection Cancelled";
+            CurrentOperationText = "Windows detection was cancelled.";
+            AddActivityLog(ActivityLogLevel.Warning, "Windows Detection", "Detection was cancelled.");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Windows detection failed unexpectedly.");
+            ScanStatusText = "Detection Failed";
+            CurrentOperationText = $"Windows detection failed: {ex.Message}";
+            AddActivityLog(ActivityLogLevel.Error, "Windows Detection", ex.Message);
+        }
+        finally
+        {
+            IsDetecting = false;
+            NotifySelectedTargetProperties();
+        }
+    }
+
+    private void CancelDetection()
+    {
+        CancelPendingDetectionOperations();
+    }
+
+    private async Task RefreshInstallationsForSelectedPartitionAsync(StoragePartitionItem? partitionItem)
+    {
+        _partitionRefreshCts?.Cancel();
+        _partitionRefreshCts?.Dispose();
+        _partitionRefreshCts = null;
+
+        if (partitionItem is null)
+        {
+            PopulateInstallationsForPartition(null, _allOfflineInstallations);
+            NotifySelectedTargetProperties();
+            return;
+        }
+
+        if (!partitionItem.IsAccessible || partitionItem.SourcePartition is null)
+        {
+            AvailableInstallations.Clear();
+            SelectedInstallation = null;
+            NotifySelectedTargetProperties();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _partitionRefreshCts = cts;
+
+        try
+        {
+            var detected = await _windowsDetectionService.DetectOfflineWindowsAsync(
+                [partitionItem.SourcePartition],
+                cancellationToken: cts.Token);
+
+            if (cts.Token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var items = detected.Select(WindowsInstallationItem.FromCore).ToList();
+
+            _allOfflineInstallations.RemoveAll(existing =>
+                string.Equals(existing.SourceInstallation?.PartitionId, partitionItem.Id, StringComparison.OrdinalIgnoreCase));
+            _allOfflineInstallations.AddRange(items);
+
+            PopulateInstallationsForPartition(partitionItem, items);
+            NotifySelectedTargetProperties();
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by newer partition selection.
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"Failed refreshing installations for partition '{partitionItem.DisplayName}': {ex.Message}");
+            AvailableInstallations.Clear();
+            SelectedInstallation = null;
+            NotifySelectedTargetProperties();
+        }
+    }
+
+    private async Task BrowseWindowsPathAsync()
+    {
+        var initialDir = !string.IsNullOrWhiteSpace(ManualWindowsPath) && Directory.Exists(ManualWindowsPath)
+            ? ManualWindowsPath
+            : null;
+
+        var selectedPath = _folderPickerService.PickFolder(
+            "Select Target Windows Folder (e.g. D:\\Windows)",
+            initialDir);
+
+        if (string.IsNullOrWhiteSpace(selectedPath))
+        {
+            return;
+        }
+
+        await ValidateAndSelectManualFolderAsync(selectedPath);
+    }
+
     /// <summary>
-    /// Populates the driver packages collection from an engine result or explicit UI test fixture.
+    /// Validates a manually chosen folder path strictly read-only without substituting unrelated folders.
     /// </summary>
+    public async Task ValidateAndSelectManualFolderAsync(string selectedPath, CancellationToken cancellationToken = default)
+    {
+        ManualWindowsPath = selectedPath;
+        CurrentOperationText = $"Validating '{selectedPath}'...";
+
+        try
+        {
+            var validated = await _windowsDetectionService.ValidateManualWindowsFolderAsync(selectedPath, cancellationToken);
+            var manualItem = WindowsInstallationItem.FromCore(validated);
+            _manualInstallation = manualItem;
+
+            var driveRoot = Path.GetPathRoot(validated.SystemInfo.WindowsDirectory)?.TrimEnd('\\');
+            if (!string.IsNullOrWhiteSpace(driveRoot))
+            {
+                var matchingPartition = AvailablePartitions.FirstOrDefault(p =>
+                    string.Equals(p.DriveLetter.TrimEnd('\\'), driveRoot, StringComparison.OrdinalIgnoreCase));
+
+                if (matchingPartition is not null && !ReferenceEquals(matchingPartition, SelectedPartition))
+                {
+                    _suppressPartitionChangeHandler = true;
+                    try
+                    {
+                        SelectedPartition = matchingPartition;
+                    }
+                    finally
+                    {
+                        _suppressPartitionChangeHandler = false;
+                    }
+                }
+            }
+
+            AvailableInstallations.Clear();
+            foreach (var offline in _allOfflineInstallations.Where(i =>
+                         SelectedPartition is null ||
+                         string.Equals(i.SourceInstallation?.PartitionId, SelectedPartition.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                AvailableInstallations.Add(offline);
+            }
+
+            AvailableInstallations.Add(manualItem);
+            SelectedInstallation = manualItem;
+            SelectedScanMode = DriverScanMode.OfflineWindows;
+
+            CurrentOperationText = manualItem.IsUsable
+                ? $"Validated manual Windows target: {manualItem.WindowsPath}"
+                : $"Validation warning for '{selectedPath}': {manualItem.ConfidenceDisplay}";
+
+            var logLevel = manualItem.IsUsable ? ActivityLogLevel.Info : ActivityLogLevel.Warning;
+            AddActivityLog(logLevel, "Manual Target", $"{manualItem.ConfidenceDisplay}: {manualItem.ConfidenceReason}");
+        }
+        catch (OperationCanceledException)
+        {
+            AddActivityLog(ActivityLogLevel.Warning, "Manual Target", "Manual folder validation was cancelled.");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Manual Windows folder validation failed for {SelectedPath}.", selectedPath);
+            AddActivityLog(ActivityLogLevel.Error, "Manual Target", $"Validation failed: {ex.Message}");
+        }
+        finally
+        {
+            NotifySelectedTargetProperties();
+        }
+    }
+
     public void LoadPackages(IEnumerable<DriverPackageItem> packages)
     {
         ArgumentNullException.ThrowIfNull(packages);
@@ -564,6 +923,63 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         ApplyFilters();
     }
 
+    private void PopulateInstallationsForPartition(
+        StoragePartitionItem? partition,
+        IReadOnlyList<WindowsInstallationItem> partitionInstallations)
+    {
+        AvailableInstallations.Clear();
+
+        var relevant = partition is null
+            ? _allOfflineInstallations
+            : partitionInstallations
+                .Where(i => string.Equals(i.SourceInstallation?.PartitionId, partition.Id, StringComparison.OrdinalIgnoreCase) ||
+                            string.IsNullOrWhiteSpace(i.SourceInstallation?.PartitionId))
+                .ToList();
+
+        foreach (var item in relevant)
+        {
+            AvailableInstallations.Add(item);
+        }
+
+        if (_manualInstallation is not null && !AvailableInstallations.Contains(_manualInstallation))
+        {
+            AvailableInstallations.Add(_manualInstallation);
+        }
+
+        SelectedInstallation = AvailableInstallations.FirstOrDefault(i => i.IsUsable)
+            ?? AvailableInstallations.FirstOrDefault();
+    }
+
+    private StoragePartitionItem? PickPreferredOfflinePartition()
+    {
+        var preferredInstallation = _allOfflineInstallations.FirstOrDefault(i => i.IsUsable)
+            ?? _allOfflineInstallations.FirstOrDefault();
+
+        if (preferredInstallation?.SourceInstallation is { } source && !string.IsNullOrWhiteSpace(source.PartitionId))
+        {
+            var matched = AvailablePartitions.FirstOrDefault(p =>
+                string.Equals(p.Id, source.PartitionId, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null)
+            {
+                return matched;
+            }
+        }
+
+        return AvailablePartitions.FirstOrDefault(p => p.IsAccessible)
+            ?? AvailablePartitions.FirstOrDefault();
+    }
+
+    private void CancelPendingDetectionOperations()
+    {
+        _detectionCts?.Cancel();
+        _detectionCts?.Dispose();
+        _detectionCts = null;
+
+        _partitionRefreshCts?.Cancel();
+        _partitionRefreshCts?.Dispose();
+        _partitionRefreshCts = null;
+    }
+
     private void ApplyStatisticFilter(object? parameter)
     {
         var key = parameter?.ToString();
@@ -578,70 +994,6 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         SelectedStatus = targetStatus == DriverAnalysisStatus.All
             ? DriverAnalysisStatus.All
             : (SelectedStatus == targetStatus ? DriverAnalysisStatus.All : targetStatus);
-    }
-
-    private void InitializeOfflinePlaceholders()
-    {
-        AvailablePartitions.Add(new StoragePartitionItem
-        {
-            Id = "pending-partition",
-            DisplayName = "Pending Detection (Phase 3)",
-            IsAccessible = false
-        });
-        SelectedPartition = AvailablePartitions.FirstOrDefault();
-
-        AvailableInstallations.Add(new WindowsInstallationItem
-        {
-            Id = "pending-os",
-            DisplayName = "Pending Detection — Use Browse to select manually",
-            WindowsEdition = "Pending Detection",
-            Version = "Not Detected",
-            Build = "Not Detected",
-            Architecture = "Not Detected",
-            Partition = "Not Detected",
-            WindowsPath = "Not Detected"
-        });
-        SelectedInstallation = AvailableInstallations.FirstOrDefault();
-    }
-
-    private void BrowseWindowsPath()
-    {
-        var selectedPath = _folderPickerService.PickFolder(
-            "Select Target Windows Folder (e.g. D:\\Windows)",
-            Directory.Exists(ManualWindowsPath) ? ManualWindowsPath : null);
-
-        if (string.IsNullOrWhiteSpace(selectedPath))
-        {
-            return;
-        }
-
-        ManualWindowsPath = selectedPath;
-
-        var root = Path.GetPathRoot(selectedPath)?.TrimEnd('\\');
-        var manualItem = new WindowsInstallationItem
-        {
-            Id = $"manual-{Guid.NewGuid():N}",
-            DisplayName = $"Manual Folder — {selectedPath}",
-            WindowsEdition = "Pending Detection",
-            Version = "Not Detected",
-            Build = "Not Detected",
-            Architecture = "Not Detected",
-            Partition = string.IsNullOrWhiteSpace(root) ? "Not Detected" : root,
-            WindowsPath = selectedPath,
-            IsManualSelection = true
-        };
-
-        var existingManual = AvailableInstallations.FirstOrDefault(i => i.IsManualSelection);
-        if (existingManual is not null)
-        {
-            AvailableInstallations.Remove(existingManual);
-        }
-
-        AvailableInstallations.Add(manualItem);
-        SelectedInstallation = manualItem;
-        SelectedScanMode = DriverScanMode.OfflineWindows;
-
-        AddActivityLog(ActivityLogLevel.Info, "Target Selection", $"Manual Windows path selected: {selectedPath}");
     }
 
     private void BrowseDestinationFolder()
@@ -884,6 +1236,11 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         OnPropertyChanged(nameof(SelectedWindowsArchitecture));
         OnPropertyChanged(nameof(SelectedWindowsPartition));
         OnPropertyChanged(nameof(SelectedWindowsPath));
+        OnPropertyChanged(nameof(ActiveTargetConfidence));
+        OnPropertyChanged(nameof(ActiveTargetConfidenceDisplay));
+        OnPropertyChanged(nameof(TargetValidationMessage));
+        OnPropertyChanged(nameof(HasTargetValidationMessage));
+        OnPropertyChanged(nameof(HasValidTargetSelected));
     }
 
     private void NotifyEmptyStateProperties()
@@ -910,17 +1267,6 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         SaveLogCommand.RaiseCanExecuteChanged();
         CopyLogCommand.RaiseCanExecuteChanged();
         ClearActivityLogCommand.RaiseCanExecuteChanged();
-    }
-
-    private static string ResolveCurrentWindowsDirectory()
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return "Not Detected";
-        }
-
-        var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        return string.IsNullOrWhiteSpace(winDir) ? "Not Detected" : winDir;
     }
 
     private static string ResolveDefaultDestinationFolder()
