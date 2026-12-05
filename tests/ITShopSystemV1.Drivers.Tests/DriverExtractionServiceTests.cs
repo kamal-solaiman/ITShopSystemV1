@@ -578,6 +578,8 @@ public sealed class DriverExtractionServiceTests : IDisposable
         Assert.Equal(2, manifest.Packages.Count);
         Assert.Contains(manifest.Packages, p => p.CategoryFolder == "01 - Display");
         Assert.Contains(manifest.Packages, p => p.CategoryFolder == "02 - Net");
+        Assert.Contains(manifest.Categories, c => c.Category == DriverPackageCategory.Display && c.CategoryFolder == "01 - Display");
+        Assert.Contains(manifest.Categories, c => c.Category == DriverPackageCategory.Network && c.CategoryFolder == "02 - Net");
         Assert.True(Directory.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "01 - Display", "nv_dispwi.inf_amd64_1111")));
         Assert.True(Directory.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "02 - Net", "netwtw08.inf_amd64_2222")));
     }

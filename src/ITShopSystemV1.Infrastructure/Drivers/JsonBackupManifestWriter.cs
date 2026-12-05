@@ -98,6 +98,9 @@ public sealed class JsonBackupManifestWriter : IBackupManifestWriter
                 .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new CategoryExtractionSummary
                 {
+                    Category = Enum.TryParse<Core.Enums.DriverPackageCategory>(g.First().Category, true, out var cat)
+                        ? cat
+                        : Core.Enums.DriverPackageCategory.Other,
                     CategoryFolder = g.Key,
                     PackageCount = g.Count()
                 })

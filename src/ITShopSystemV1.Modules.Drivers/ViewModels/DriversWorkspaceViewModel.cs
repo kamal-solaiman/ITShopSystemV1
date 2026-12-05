@@ -273,10 +273,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         {
             if (SetProperty(ref _isDetecting, value))
             {
-                RefreshDetectionCommand.RaiseCanExecuteChanged();
-                CancelDetectionCommand.RaiseCanExecuteChanged();
-                BrowseWindowsPathCommand.RaiseCanExecuteChanged();
-                StartScanCommand.RaiseCanExecuteChanged();
+                RaiseOperationCommandStates();
             }
         }
     }
@@ -1184,6 +1181,11 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         finally
         {
             IsDetecting = false;
+            if (ReferenceEquals(_detectionCts, cts))
+            {
+                _detectionCts = null;
+            }
+            cts.Dispose();
             NotifySelectedTargetProperties();
         }
     }
@@ -1193,7 +1195,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         CancelPendingDetectionOperations();
     }
 
-    private bool CanStartScan() => !IsScanning && !IsDetecting && HasValidTargetSelected;
+    private bool CanStartScan() => !IsScanning && !IsDetecting && !IsExtracting && !IsRestoring && HasValidTargetSelected;
 
     public async Task StartScanAsync(CancellationToken cancellationToken = default)
     {
@@ -1346,7 +1348,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         _scanCts?.Cancel();
     }
 
-    private bool CanStartExtraction() => !IsScanning && !IsDetecting && !IsExtracting && HasValidTargetSelected;
+    private bool CanStartExtraction() => !IsScanning && !IsDetecting && !IsExtracting && !IsRestoring && HasValidTargetSelected;
 
     private bool HasPackagesForExtractionCategory() =>
         AllDrivers.Any(d => d.Category == SelectedExtractionCategory);
@@ -1683,15 +1685,11 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private void CancelActiveDriverScan()
     {
         _scanCts?.Cancel();
-        _scanCts?.Dispose();
-        _scanCts = null;
     }
 
     private async Task RefreshInstallationsForSelectedPartitionAsync(StoragePartitionItem? partitionItem)
     {
         _partitionRefreshCts?.Cancel();
-        _partitionRefreshCts?.Dispose();
-        _partitionRefreshCts = null;
 
         if (partitionItem is null)
         {
@@ -1737,10 +1735,18 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         }
         catch (Exception ex)
         {
-            _logger.Warning($"Failed refreshing installations for partition '{partitionItem.DisplayName}': {ex.Message}");
+            _logger.Warning("Failed refreshing installations for partition {Partition}: {Message}", partitionItem.DisplayName, ex.Message);
             AvailableInstallations.Clear();
             SelectedInstallation = null;
             NotifySelectedTargetProperties();
+        }
+        finally
+        {
+            if (ReferenceEquals(_partitionRefreshCts, cts))
+            {
+                _partitionRefreshCts = null;
+            }
+            cts.Dispose();
         }
     }
 
@@ -1952,12 +1958,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private void CancelPendingDetectionOperations()
     {
         _detectionCts?.Cancel();
-        _detectionCts?.Dispose();
-        _detectionCts = null;
-
         _partitionRefreshCts?.Cancel();
-        _partitionRefreshCts?.Dispose();
-        _partitionRefreshCts = null;
     }
 
     private void ApplyStatisticFilter(object? parameter)

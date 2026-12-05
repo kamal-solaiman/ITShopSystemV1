@@ -70,3 +70,15 @@
    - Explicitly guards against targeting the currently running host/WinPE `WindowsDirectory` in both `DriverRestorationService` and `WindowsDriverInstallCommandExecutor`.
    - Never passes `/ForceUnsigned` and never boots, activates, or modifies unrelated Windows installations.
    - Note for WinPE images: `dism.exe` is included in standard WinPE; offline servicing requires sufficient free space on the target offline volume and write access to the target partition.
+
+## 6. WinPE Capability Matrix (Code-Audit Classification — Real WinPE Runtime Execution Pending)
+
+| Area | Status (By Code Audit) | Rationale & Required Verification |
+| --- | --- | --- |
+| App Startup & Logging (`SerilogConfigurator`, `EnvironmentInfoService`) | **Partially Supported (Requires Self-Contained Publish)** | Detects `MiniNT`, avoids hardcoded `%LocalAppData%`, and avoids GPU shader `Effect`s; requires self-contained `net10.0-windows` publish + WinPE GUI/WPF DLL verification. |
+| Storage & Partition Discovery (`WindowsNativeStorageProbe`) | **Supported (Zero WMI)** | Uses `kernel32.dll` volume/IOCTL Win32 APIs; works without `WinPE-WMI`. Verify on target WinPE ADK build. |
+| Offline Windows Detection (`OfflineRegistryHiveReader`) | **Supported (With Dirty-Hive Caveat)** | Pure managed read-only `regf` parser without `RegLoadKey`; unflushed `.LOG1`/`.LOG2` logs are not replayed. |
+| Offline Driver Scanning & Extraction | **Supported** | Reads offline `DriverStore\FileRepository`, `INF`, and `SYSTEM` hive without invoking host SetupAPI or live registry. |
+| Online Driver Installation (`pnputil.exe`) | **Unsupported / Not Applicable in WinPE** | Installing drivers into the WinPE RAM disk `X:\Windows` is not the target workflow; in WinPE, select the target disk OS under Offline Windows. |
+| Offline Windows Driver Servicing (`dism.exe /Image:... /Add-Driver`) | **Partially Supported** | Uses standard `dism.exe` CLI available in standard WinPE, guarded against host/WinPE `X:\Windows`; requires real WinPE ADK execution testing. |
+| Shell COM Folder Picker (`OpenFolderDialog`) | **Partially Supported** | Standard `.NET 10` `Microsoft.Win32.OpenFolderDialog` may behave differently on heavily stripped WinPE images missing shell DLLs; UI also supports manual text path entry as fallback. |

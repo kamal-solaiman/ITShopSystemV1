@@ -484,6 +484,9 @@
         <Setter Property="SelectionMode" Value="Extended" />
         <Setter Property="SelectionUnit" Value="FullRow" />
         <Setter Property="RowHeaderWidth" Value="0" />
+        <Setter Property="EnableRowVirtualization" Value="True" />
+        <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+        <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
         <Setter Property="ColumnHeaderStyle" Value="{StaticResource DriversDataGridColumnHeaderStyle}" />
         <Setter Property="RowStyle" Value="{StaticResource DriversDataGridRowStyle}" />
         <Setter Property="CellStyle" Value="{StaticResource DriversDataGridCellStyle}" />

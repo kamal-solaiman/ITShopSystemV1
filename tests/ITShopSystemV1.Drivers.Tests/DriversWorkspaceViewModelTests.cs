@@ -1277,4 +1277,52 @@ public sealed class DriversWorkspaceViewModelTests
         Assert.Equal(DriverPackageRestorationStatus.Installed, vm2.AllBackupPackages[0].RestorationStatus);
         Assert.Equal(DriverPackageRestorationStatus.Skipped, vm2.AllBackupPackages[1].RestorationStatus);
     }
+
+    [Fact]
+    public async Task CancelDetectionAndScan_WhileInFlight_CancelsCleanlyWithoutObjectDisposedException()
+    {
+        var scanStarted = new TaskCompletionSource();
+        var scanningService = new StubDriverScanningService
+        {
+            ScanHandler = async (target, _, ct) =>
+            {
+                scanStarted.TrySetResult();
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                return new DriverScanResult { TargetWindowsPath = target.SystemInfo.WindowsDirectory };
+            }
+        };
+
+        var detectionService = new StubWindowsDetectionService
+        {
+            AllResult = new WindowsDetectionResult
+            {
+                CurrentInstallation = new WindowsInstallation
+                {
+                    Id = "online-win11",
+                    IsCurrentWindows = true,
+                    Confidence = WindowsDetectionConfidence.ValidInstallation,
+                    SystemInfo = new WindowsSystemInformation
+                    {
+                        ProductName = "Windows 11 Pro",
+                        Architecture = "x64",
+                        WindowsDirectory = @"C:\Windows",
+                        SystemDirectory = @"C:\Windows\System32",
+                        InstallationPath = @"C:\Windows"
+                    }
+                }
+            }
+        };
+
+        var vm = CreateViewModel(detectionService: detectionService, scanningService: scanningService);
+        await vm.RefreshDetectionAsync();
+
+        var scanTask = vm.StartScanAsync();
+        await scanStarted.Task;
+
+        vm.StopScanCommand.Execute(null);
+        await scanTask;
+
+        Assert.False(vm.IsScanning);
+        Assert.Equal("Scan Cancelled", vm.ScanStatusText);
+    }
 }

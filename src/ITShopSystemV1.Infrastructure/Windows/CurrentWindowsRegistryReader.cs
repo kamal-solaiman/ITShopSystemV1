@@ -78,7 +78,7 @@ public sealed class CurrentWindowsRegistryReader : ICurrentWindowsRegistryReader
         }
         catch (Exception ex)
         {
-            _logger.Warning($"Failed reading live Windows registry keys; falling back to OS APIs: {ex.Message}");
+            _logger.Warning("Failed reading live Windows registry keys; falling back to OS APIs: {Message}", ex.Message);
         }
 
         if (string.IsNullOrWhiteSpace(buildNumber))

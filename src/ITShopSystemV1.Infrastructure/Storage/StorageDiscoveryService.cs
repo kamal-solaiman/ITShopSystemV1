@@ -203,7 +203,7 @@ public sealed class StorageDiscoveryService : IStorageDiscoveryService
                 Message = $"Discovered {diskGroups.Length} disk(s) and {orderedPartitions.Length} partition(s)."
             });
 
-            _logger.Information($"Storage discovery complete: {diskGroups.Length} disk(s), {orderedPartitions.Length} partition(s).");
+            _logger.Information("Storage discovery complete: {DiskCount} disk(s), {PartitionCount} partition(s).", diskGroups.Length, orderedPartitions.Length);
 
             return new StorageDiscoveryResult
             {
@@ -227,7 +227,7 @@ public sealed class StorageDiscoveryService : IStorageDiscoveryService
         catch (Exception ex)
         {
             var msg = $"Storage discovery failed: {ex.Message}";
-            _logger.Error(msg, ex);
+            _logger.Error(ex, "Storage discovery failed: {Message}", ex.Message);
             errors.Add(msg);
             return new StorageDiscoveryResult
             {

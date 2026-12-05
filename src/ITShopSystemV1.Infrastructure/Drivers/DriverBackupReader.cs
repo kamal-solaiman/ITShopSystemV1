@@ -41,10 +41,20 @@ public sealed class DriverBackupReader : IDriverBackupReader
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task<DriverBackupDiscoveryResult> ReadAndValidateAsync(
+    public Task<DriverBackupDiscoveryResult> ReadAndValidateAsync(
         string backupDirectoryPath,
         bool verifySha256 = true,
         CancellationToken cancellationToken = default)
+    {
+        return Task.Run(
+            () => ReadAndValidateInternalAsync(backupDirectoryPath, verifySha256, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<DriverBackupDiscoveryResult> ReadAndValidateInternalAsync(
+        string backupDirectoryPath,
+        bool verifySha256,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(backupDirectoryPath))
         {
@@ -137,7 +147,7 @@ public sealed class DriverBackupReader : IDriverBackupReader
         }
         catch (Exception ex)
         {
-            _logger.Warning($"Failed to parse backup manifest '{manifestPath}': {ex.Message}");
+            _logger.Warning("Failed to parse backup manifest {ManifestPath}: {Message}", manifestPath, ex.Message);
             errors.Add($"Backup_Info\\Manifest.json is corrupted or unreadable: {ex.Message}");
             warnings.Add("Corrupted Manifest.json detected; falling back to disk package inspection. All packages are marked unverified.");
             return await DiscoverFallbackPackagesAsync(
@@ -568,7 +578,7 @@ public sealed class DriverBackupReader : IDriverBackupReader
 
         var status = packages.Count == 0
             ? BackupValidationStatus.Invalid
-            : (manifestCorrupted ? BackupValidationStatus.ValidWithWarnings : BackupValidationStatus.MissingManifestFallback);
+            : BackupValidationStatus.MissingManifestFallback;
 
         var summary = packages.Count == 0
             ? "No valid driver packages were discovered in the selected folder."

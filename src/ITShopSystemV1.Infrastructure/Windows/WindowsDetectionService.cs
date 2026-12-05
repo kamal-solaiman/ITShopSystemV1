@@ -127,7 +127,7 @@ public sealed class WindowsDetectionService : IWindowsDetectionService
         catch (Exception ex)
         {
             var msg = $"Windows detection failed: {ex.Message}";
-            _logger.Error(msg, ex);
+            _logger.Error(ex, "Windows detection failed: {Message}", ex.Message);
             errors.Add(msg);
             return new WindowsDetectionResult
             {
@@ -264,7 +264,7 @@ public sealed class WindowsDetectionService : IWindowsDetectionService
 
             if (!partition.HasAccessibleFileSystemPath)
             {
-                _logger.Information($"Skipping inaccessible partition '{partition.DisplayName}': {partition.AccessibilityNote}");
+                _logger.Information("Skipping inaccessible partition {Partition}: {Reason}", partition.DisplayName, partition.AccessibilityNote);
                 continue;
             }
 
@@ -275,7 +275,7 @@ public sealed class WindowsDetectionService : IWindowsDetectionService
                 {
                     if (LooksLikeSetupOrRecoveryMedia(partition.RootPath))
                     {
-                        _logger.Information($"Partition '{partition.RootPath}' contains setup/recovery media without an installed Windows directory; skipping.");
+                        _logger.Information("Partition {RootPath} contains setup/recovery media without an installed Windows directory; skipping.", partition.RootPath);
                     }
 
                     continue;
@@ -301,12 +301,12 @@ public sealed class WindowsDetectionService : IWindowsDetectionService
             }
             catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException)
             {
-                _logger.Warning($"Access denied inspecting partition '{partition.RootPath}': {ex.Message}");
+                _logger.Warning("Access denied inspecting partition {RootPath}: {Message}", partition.RootPath, ex.Message);
                 results.Add(CreateAccessDeniedInstallation(partition, Path.Combine(partition.RootPath, "Windows"), isManual: false, ex.Message));
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Error inspecting partition '{partition.RootPath}': {ex.Message}");
+                _logger.Warning("Error inspecting partition {RootPath}: {Message}", partition.RootPath, ex.Message);
             }
         }
 
