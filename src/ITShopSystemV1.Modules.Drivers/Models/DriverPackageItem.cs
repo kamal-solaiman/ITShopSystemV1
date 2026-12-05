@@ -1,3 +1,5 @@
+using ITShopSystemV1.Core.Enums;
+using ITShopSystemV1.Core.Models;
 using ITShopSystemV1.Core.Mvvm;
 
 namespace ITShopSystemV1.Modules.Drivers.Models;
@@ -29,6 +31,7 @@ public sealed class DriverPackageItem : ObservableObject
     public IReadOnlyList<string> HardwareIds { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> IncludedFiles { get; init; } = Array.Empty<string>();
     public DriverAnalysisStatus Status { get; init; }
+    public string StatusReason { get; init; } = string.Empty;
 
     public bool IsSelected
     {
@@ -90,4 +93,63 @@ public sealed class DriverPackageItem : ObservableObject
             ? $"{size:0} {units[unitIndex]}"
             : $"{size:0.##} {units[unitIndex]}";
     }
+
+    public static DriverPackageItem FromCore(DriverPackageInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+
+        return new DriverPackageItem
+        {
+            Id = info.Id,
+            DriverName = info.DriverName,
+            Manufacturer = info.ManufacturerName,
+            Provider = info.ProviderName,
+            Version = info.Version,
+            Date = info.Date,
+            Category = MapCategory(info.Category),
+            DriverClass = info.DriverClass,
+            InfName = info.InfName,
+            OriginalInfName = info.OriginalInfName,
+            ClassGuid = info.ClassGuid,
+            Architecture = info.Architecture,
+            SizeBytes = info.SizeBytes,
+            PackageSource = info.PackageSource,
+            PackageLocation = info.PackageLocation,
+            CatalogFile = info.CatalogFile,
+            DigitalSignature = info.DigitalSignature,
+            HardwareIds = info.HardwareIds,
+            IncludedFiles = info.IncludedFiles,
+            Status = MapStatus(info.Status),
+            StatusReason = info.StatusReason
+        };
+    }
+
+    private static DriverCategory MapCategory(DriverPackageCategory category) => category switch
+    {
+        DriverPackageCategory.Display => DriverCategory.Display,
+        DriverPackageCategory.Audio => DriverCategory.Audio,
+        DriverPackageCategory.Network => DriverCategory.Network,
+        DriverPackageCategory.Bluetooth => DriverCategory.Bluetooth,
+        DriverPackageCategory.Chipset => DriverCategory.Chipset,
+        DriverPackageCategory.Storage => DriverCategory.Storage,
+        DriverPackageCategory.USB => DriverCategory.USB,
+        DriverPackageCategory.HID => DriverCategory.HID,
+        DriverPackageCategory.Keyboard => DriverCategory.Keyboard,
+        DriverPackageCategory.Mouse => DriverCategory.Mouse,
+        DriverPackageCategory.Printer => DriverCategory.Printer,
+        DriverPackageCategory.Camera => DriverCategory.Camera,
+        DriverPackageCategory.Monitor => DriverCategory.Monitor,
+        DriverPackageCategory.System => DriverCategory.System,
+        DriverPackageCategory.Firmware => DriverCategory.Firmware,
+        _ => DriverCategory.Other
+    };
+
+    private static DriverAnalysisStatus MapStatus(DriverPackageStatus status) => status switch
+    {
+        DriverPackageStatus.Analyzed => DriverAnalysisStatus.Analyzed,
+        DriverPackageStatus.Extractable => DriverAnalysisStatus.Extractable,
+        DriverPackageStatus.FailedAnalysis => DriverAnalysisStatus.FailedAnalysis,
+        DriverPackageStatus.Skipped => DriverAnalysisStatus.Skipped,
+        _ => DriverAnalysisStatus.Analyzed
+    };
 }

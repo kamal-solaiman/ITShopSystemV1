@@ -36,4 +36,13 @@
    - Partitions without drive letters are NOT auto-mounted or assigned letters. If Windows already exposes a readable volume object (`\\?\Volume{...}\`), read-only inspection proceeds via the Volume GUID path; otherwise (e.g., locked BitLocker, MSR, unformatted, or offline volumes), the partition is reported as inaccessible with a clear reason.
    - Standard (non-elevated) Windows users may receive `AccessDenied` for raw `PhysicalDriveN` partition tables or `System32\Config` hives on other Windows installations.
 5. **WPF Independence**
-   - `IStorageDiscoveryService` and `IWindowsDetectionService` reside in `Core` / `Infrastructure` with zero WPF dependencies, allowing headless CLI or service reuse without UI assemblies.
+   - `IStorageDiscoveryService`, `IWindowsDetectionService`, and `IDriverScanningService` reside in `Core` / `Infrastructure` with zero WPF dependencies, allowing headless CLI or service reuse without UI assemblies.
+
+## 3. Phase 4 Driver Scanning Engine — Online vs. Offline Isolation
+
+1. **Online (`IsCurrentWindows = true`)**
+   - Uses `WindowsOnlineDriverEnumerator` (`SetupGetInfDriverStoreLocationW` + read-only `HKLM\SYSTEM\DriverDatabase\DriverInfFiles`) and `CatalogSignatureInspector` (`CryptQueryObject` + `WinVerifyTrust` with offline revocation flags).
+2. **Offline / Manual (`IsCurrentWindows = false`)**
+   - Strictly isolated from host OS driver registries and `CatRoot` trust stores.
+   - Reads the offline target's `Windows\System32\Config\SYSTEM` hive (`DriverDatabase\DriverInfFiles`) strictly read-only via `OfflineRegistryHiveReader`, falling back to INF header correlation against `Windows\INF\oem*.inf` if the offline `SYSTEM` hive is dirty or unreadable.
+   - Extracts package-local `.cat` / `.sys` signer names via `CryptQueryObject` without calling host `WinVerifyTrust`, and explicitly records offline scope limitations in `DriverScanResult.Limitations`.

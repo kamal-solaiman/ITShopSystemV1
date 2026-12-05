@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using ITShopSystemV1.Core.Common;
 using ITShopSystemV1.Core.Enums;
@@ -23,6 +24,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private readonly IEnvironmentInfoService _environmentInfoService;
     private readonly IStorageDiscoveryService _storageDiscoveryService;
     private readonly IWindowsDetectionService _windowsDetectionService;
+    private readonly IDriverScanningService _driverScanningService;
     private readonly IFolderPickerService _folderPickerService;
     private readonly IFolderLauncherService _folderLauncherService;
     private readonly ISaveFilePickerService _saveFilePickerService;
@@ -39,14 +41,18 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
 
     private CancellationTokenSource? _detectionCts;
     private CancellationTokenSource? _partitionRefreshCts;
+    private CancellationTokenSource? _scanCts;
     private bool _isDetecting;
+    private bool _isScanning;
     private bool _hasCompletedInitialDetection;
+    private bool _hasCompletedScan;
+    private string _lastScannedTargetPath = string.Empty;
     private bool _suppressPartitionChangeHandler;
 
     private double _scanProgress;
     private string _elapsedTimeText = "00:00:00";
     private string _scanStatusText = "Ready";
-    private string _currentOperationText = "Windows detection ready — driver scanning scheduled for Phase 4";
+    private string _currentOperationText = "Select a validated Windows target and click Start Scan";
 
     private string _searchText = string.Empty;
     private DriverCategory _selectedCategory = DriverCategory.All;
@@ -71,6 +77,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         IEnvironmentInfoService environmentInfoService,
         IStorageDiscoveryService storageDiscoveryService,
         IWindowsDetectionService windowsDetectionService,
+        IDriverScanningService driverScanningService,
         IFolderPickerService folderPickerService,
         IFolderLauncherService folderLauncherService,
         ISaveFilePickerService saveFilePickerService,
@@ -80,6 +87,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         _environmentInfoService = environmentInfoService ?? throw new ArgumentNullException(nameof(environmentInfoService));
         _storageDiscoveryService = storageDiscoveryService ?? throw new ArgumentNullException(nameof(storageDiscoveryService));
         _windowsDetectionService = windowsDetectionService ?? throw new ArgumentNullException(nameof(windowsDetectionService));
+        _driverScanningService = driverScanningService ?? throw new ArgumentNullException(nameof(driverScanningService));
         _folderPickerService = folderPickerService ?? throw new ArgumentNullException(nameof(folderPickerService));
         _folderLauncherService = folderLauncherService ?? throw new ArgumentNullException(nameof(folderLauncherService));
         _saveFilePickerService = saveFilePickerService ?? throw new ArgumentNullException(nameof(saveFilePickerService));
@@ -107,15 +115,16 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             DriverAnalysisStatus.Skipped
         ];
 
-        RefreshDetectionCommand = new AsyncRelayCommand(RefreshDetectionAsync, () => !IsDetecting);
+        RefreshDetectionCommand = new AsyncRelayCommand(RefreshDetectionAsync, () => !IsDetecting && !IsScanning);
         CancelDetectionCommand = new RelayCommand(CancelDetection, () => IsDetecting);
-        BrowseWindowsPathCommand = new AsyncRelayCommand(BrowseWindowsPathAsync, () => !IsDetecting);
+        BrowseWindowsPathCommand = new AsyncRelayCommand(BrowseWindowsPathAsync, () => !IsDetecting && !IsScanning);
         BrowseDestinationCommand = new RelayCommand(BrowseDestinationFolder);
         OpenBackupFolderCommand = new RelayCommand(OpenBackupFolder, () => !string.IsNullOrWhiteSpace(DestinationFolder));
 
-        // Driver package scanning/extraction commands remain disabled until Phases 4 & 5.
-        StartScanCommand = new RelayCommand(() => { }, () => false);
-        StopScanCommand = new RelayCommand(() => { }, () => false);
+        StartScanCommand = new AsyncRelayCommand(StartScanAsync, CanStartScan);
+        StopScanCommand = new RelayCommand(StopScan, () => IsScanning);
+
+        // Driver package extraction remains disabled until Phase 5.
         ExtractAllCommand = new RelayCommand(() => { }, () => false);
         ExtractSelectedCommand = new RelayCommand(() => { }, () => false);
 
@@ -146,6 +155,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             {
                 OnPropertyChanged(nameof(IsCurrentWindowsMode));
                 OnPropertyChanged(nameof(IsOfflineModeSelected));
+                HandleTargetChangedIfNeeded();
                 NotifySelectedTargetProperties();
                 AddActivityLog(
                     ActivityLogLevel.Info,
@@ -173,9 +183,27 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
                 RefreshDetectionCommand.RaiseCanExecuteChanged();
                 CancelDetectionCommand.RaiseCanExecuteChanged();
                 BrowseWindowsPathCommand.RaiseCanExecuteChanged();
+                StartScanCommand.RaiseCanExecuteChanged();
             }
         }
     }
+
+    public bool IsScanning
+    {
+        get => _isScanning;
+        private set
+        {
+            if (SetProperty(ref _isScanning, value))
+            {
+                StartScanCommand.RaiseCanExecuteChanged();
+                StopScanCommand.RaiseCanExecuteChanged();
+                RefreshDetectionCommand.RaiseCanExecuteChanged();
+                BrowseWindowsPathCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string StartScanButtonText => _hasCompletedScan ? "Refresh Scan" : "Start Scan";
 
     public ObservableCollection<StoragePartitionItem> AvailablePartitions { get; }
     public ObservableCollection<WindowsInstallationItem> AvailableInstallations { get; }
@@ -199,6 +227,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         {
             if (SetProperty(ref _selectedInstallation, value))
             {
+                HandleTargetChangedIfNeeded();
                 NotifySelectedTargetProperties();
             }
         }
@@ -509,7 +538,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         : "No Matching Driver Packages";
 
     public string EmptyTableMessage => AllDrivers.Count == 0
-        ? "Driver discovery and INF scanning will be enabled in Phase 4. Select a validated Windows target above."
+        ? "Select a validated Windows target above and click Start Scan to inspect installed driver packages."
         : "No driver packages match the active search or filter criteria. Adjust filters or click Reset.";
 
     // Section F: Extraction Controls
@@ -567,7 +596,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public AsyncRelayCommand BrowseWindowsPathCommand { get; }
     public RelayCommand BrowseDestinationCommand { get; }
     public RelayCommand OpenBackupFolderCommand { get; }
-    public RelayCommand StartScanCommand { get; }
+    public AsyncRelayCommand StartScanCommand { get; }
     public RelayCommand StopScanCommand { get; }
     public RelayCommand ExtractAllCommand { get; }
     public RelayCommand ExtractSelectedCommand { get; }
@@ -598,6 +627,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     public Task OnNavigatedFromAsync(CancellationToken cancellationToken = default)
     {
         CancelPendingDetectionOperations();
+        CancelActiveDriverScan();
         _logger.Debug("Navigating away from Drivers Management workspace.");
         return Task.CompletedTask;
     }
@@ -664,7 +694,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             _hasCompletedInitialDetection = true;
             ScanProgress = 100;
             ScanStatusText = "Detection Complete";
-            CurrentOperationText = $"Detected {AvailablePartitions.Count} partition(s), {_allOfflineInstallations.Count} offline Windows candidate(s). Driver scanning scheduled for Phase 4.";
+            CurrentOperationText = $"Detected {AvailablePartitions.Count} partition(s), {_allOfflineInstallations.Count} offline Windows candidate(s). Click Start Scan to inspect drivers.";
 
             OnPropertyChanged(nameof(HostRuntimeModeText));
             NotifySelectedTargetProperties();
@@ -707,6 +737,216 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private void CancelDetection()
     {
         CancelPendingDetectionOperations();
+    }
+
+    private bool CanStartScan() => !IsScanning && !IsDetecting && HasValidTargetSelected;
+
+    public async Task StartScanAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsScanning)
+        {
+            return;
+        }
+
+        var target = GetActiveWindowsInstallation();
+        if (target is null)
+        {
+            ScanStatusText = "No Valid Target";
+            CurrentOperationText = "Select a valid Current or Offline Windows installation before scanning.";
+            AddActivityLog(ActivityLogLevel.Warning, "Driver Scan", CurrentOperationText);
+            return;
+        }
+
+        CancelActiveDriverScan();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _scanCts = cts;
+
+        IsScanning = true;
+        ScanProgress = 0;
+        ElapsedTimeText = "00:00:00";
+        ScanStatusText = "Scanning Drivers...";
+        CurrentOperationText = $"Starting driver scan for {target.SystemInfo.WindowsDirectory}...";
+
+        AddActivityLog(
+            ActivityLogLevel.Info,
+            "Driver Scan",
+            $"Starting {(target.IsCurrentWindows ? "online" : "offline")} driver scan on {target.SystemInfo.WindowsDirectory}.");
+
+        var stopwatch = Stopwatch.StartNew();
+        using var timerCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+        var timerTask = RunElapsedTimerAsync(stopwatch, timerCts.Token);
+
+        var progress = new Progress<DriverScanProgress>(update =>
+        {
+            ScanProgress = update.Percentage;
+            if (!string.IsNullOrWhiteSpace(update.Message))
+            {
+                CurrentOperationText = update.Message;
+            }
+            if (!string.IsNullOrWhiteSpace(update.Stage))
+            {
+                ScanStatusText = update.DiscoveredCount > 0
+                    ? $"{update.Stage} ({update.DiscoveredCount})"
+                    : update.Stage;
+            }
+        });
+
+        try
+        {
+            var result = await _driverScanningService.ScanDriversAsync(target, progress, cts.Token);
+
+            await timerCts.CancelAsync();
+            await timerTask;
+            stopwatch.Stop();
+
+            if (result.WasCancelled || cts.Token.IsCancellationRequested)
+            {
+                ScanProgress = 0;
+                ScanStatusText = "Scan Cancelled";
+                ElapsedTimeText = result.Elapsed.ToString(@"hh\:mm\:ss");
+                CurrentOperationText = "Driver scan was cancelled by user.";
+                AddActivityLog(ActivityLogLevel.Warning, "Driver Scan", CurrentOperationText);
+                return;
+            }
+
+            if (result.TargetInvalid)
+            {
+                ScanProgress = 0;
+                ScanStatusText = "Invalid Target";
+                ElapsedTimeText = result.Elapsed.ToString(@"hh\:mm\:ss");
+                CurrentOperationText = result.SummaryMessage;
+                AddActivityLog(ActivityLogLevel.Warning, "Driver Scan", result.SummaryMessage);
+                return;
+            }
+
+            LoadPackages(result.Packages.Select(DriverPackageItem.FromCore));
+            _hasCompletedScan = true;
+            _lastScannedTargetPath = target.SystemInfo.WindowsDirectory;
+            OnPropertyChanged(nameof(StartScanButtonText));
+
+            ScanProgress = 100;
+            ElapsedTimeText = result.Elapsed.ToString(@"hh\:mm\:ss");
+            ScanStatusText = result.Packages.Count == 0
+                ? "Completed (0 Drivers)"
+                : $"Completed ({result.Packages.Count} Drivers)";
+            CurrentOperationText = result.SummaryMessage;
+
+            foreach (var limitation in result.Limitations)
+            {
+                AddActivityLog(ActivityLogLevel.Info, "Offline Scope", limitation);
+            }
+
+            foreach (var issue in result.Issues.Take(25))
+            {
+                AddActivityLog(
+                    issue.IsError ? ActivityLogLevel.Warning : ActivityLogLevel.Info,
+                    "Driver Scan Issue",
+                    $"{issue.SourcePath}: {issue.Message}");
+            }
+
+            if (result.Issues.Count > 25)
+            {
+                AddActivityLog(
+                    ActivityLogLevel.Warning,
+                    "Driver Scan Issue",
+                    $"Additional {result.Issues.Count - 25} scan issue(s) omitted from Activity Log; check log file for full details.");
+            }
+
+            AddActivityLog(
+                ActivityLogLevel.Info,
+                "Driver Scan",
+                $"{result.SummaryMessage} Mode: {(result.IsOnlineTarget ? "Online" : "Offline")}.");
+        }
+        catch (OperationCanceledException)
+        {
+            await timerCts.CancelAsync();
+            await timerTask;
+            ScanProgress = 0;
+            ScanStatusText = "Scan Cancelled";
+            CurrentOperationText = "Driver scan was cancelled by user.";
+            AddActivityLog(ActivityLogLevel.Warning, "Driver Scan", CurrentOperationText);
+        }
+        catch (Exception ex)
+        {
+            await timerCts.CancelAsync();
+            await timerTask;
+            _logger.Error(ex, "Driver scan failed unexpectedly.");
+            ScanProgress = 0;
+            ScanStatusText = "Scan Failed";
+            CurrentOperationText = $"Driver scan failed: {ex.Message}";
+            AddActivityLog(ActivityLogLevel.Error, "Driver Scan", ex.Message);
+        }
+        finally
+        {
+            IsScanning = false;
+            if (ReferenceEquals(_scanCts, cts))
+            {
+                _scanCts = null;
+            }
+            cts.Dispose();
+        }
+    }
+
+    private void StopScan()
+    {
+        _scanCts?.Cancel();
+    }
+
+    private async Task RunElapsedTimerAsync(Stopwatch stopwatch, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                ElapsedTimeText = stopwatch.Elapsed.ToString(@"hh\:mm\:ss");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when scan finishes or cancels.
+        }
+    }
+
+    private WindowsInstallation? GetActiveWindowsInstallation()
+    {
+        var item = IsCurrentWindowsMode ? _currentInstallation : SelectedInstallation;
+        if (item is null || !item.IsUsable)
+        {
+            return null;
+        }
+
+        return item.SourceInstallation;
+    }
+
+    private void HandleTargetChangedIfNeeded()
+    {
+        if (IsScanning || AllDrivers.Count == 0)
+        {
+            return;
+        }
+
+        var currentTargetPath = SelectedWindowsPath;
+        if (string.Equals(_lastScannedTargetPath, currentTargetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        ClearPackages();
+        _hasCompletedScan = false;
+        _lastScannedTargetPath = string.Empty;
+        OnPropertyChanged(nameof(StartScanButtonText));
+        ScanProgress = 0;
+        ElapsedTimeText = "00:00:00";
+        ScanStatusText = "Ready";
+        CurrentOperationText = "Target changed — click Start Scan to inspect the selected Windows installation.";
+    }
+
+    private void CancelActiveDriverScan()
+    {
+        _scanCts?.Cancel();
+        _scanCts?.Dispose();
+        _scanCts = null;
     }
 
     private async Task RefreshInstallationsForSelectedPartitionAsync(StoragePartitionItem? partitionItem)
@@ -1241,6 +1481,7 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
         OnPropertyChanged(nameof(TargetValidationMessage));
         OnPropertyChanged(nameof(HasTargetValidationMessage));
         OnPropertyChanged(nameof(HasValidTargetSelected));
+        StartScanCommand.RaiseCanExecuteChanged();
     }
 
     private void NotifyEmptyStateProperties()

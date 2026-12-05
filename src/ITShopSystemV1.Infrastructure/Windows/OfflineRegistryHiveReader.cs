@@ -153,6 +153,224 @@ public sealed class OfflineRegistryHiveReader : IOfflineRegistryReader
         }
     }
 
+    public OfflineDriverDatabaseResult ReadSystemDriverInfMappings(
+        string systemHivePath,
+        CancellationToken cancellationToken = default)
+    {
+        var mappings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(systemHivePath) || !File.Exists(systemHivePath))
+        {
+            return new OfflineDriverDatabaseResult
+            {
+                HiveParsed = false,
+                PublishedInfToPackageFolder = mappings,
+                ErrorMessage = "SYSTEM hive file was not found."
+            };
+        }
+
+        try
+        {
+            using var stream = new FileStream(
+                systemHivePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+
+            if (stream.Length < BaseHeaderSize + 16)
+            {
+                return new OfflineDriverDatabaseResult
+                {
+                    HiveParsed = false,
+                    PublishedInfToPackageFolder = mappings,
+                    ErrorMessage = "SYSTEM hive file is truncated or too small."
+                };
+            }
+
+            var header = new byte[BaseHeaderSize];
+            ReadExactly(stream, header);
+
+            if (header[0] != (byte)'r' || header[1] != (byte)'e' || header[2] != (byte)'g' || header[3] != (byte)'f')
+            {
+                return new OfflineDriverDatabaseResult
+                {
+                    HiveParsed = false,
+                    PublishedInfToPackageFolder = mappings,
+                    ErrorMessage = "SYSTEM file does not have a valid regf signature."
+                };
+            }
+
+            var currentCellOffset = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0x24, 4));
+            if (currentCellOffset == InvalidOffset)
+            {
+                return new OfflineDriverDatabaseResult
+                {
+                    HiveParsed = false,
+                    PublishedInfToPackageFolder = mappings,
+                    ErrorMessage = "SYSTEM hive has no root key cell."
+                };
+            }
+
+            foreach (var segment in new[] { "DriverDatabase", "DriverInfFiles" })
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var nkPayload = ReadCellPayload(stream, currentCellOffset);
+                if (nkPayload is null || !IsKeyNode(nkPayload))
+                {
+                    return new OfflineDriverDatabaseResult
+                    {
+                        HiveParsed = false,
+                        PublishedInfToPackageFolder = mappings,
+                        ErrorMessage = $"Failed to read key node while navigating to '{segment}'."
+                    };
+                }
+
+                var nextOffset = FindSubKeyOffset(stream, nkPayload, segment, new HashSet<uint>(), 0, cancellationToken);
+                if (!nextOffset.HasValue)
+                {
+                    return new OfflineDriverDatabaseResult
+                    {
+                        HiveParsed = false,
+                        PublishedInfToPackageFolder = mappings,
+                        ErrorMessage = $"Key '{segment}' was not found in offline SYSTEM hive."
+                    };
+                }
+
+                currentCellOffset = nextOffset.Value;
+            }
+
+            var driverInfFilesNk = ReadCellPayload(stream, currentCellOffset);
+            if (driverInfFilesNk is null || !IsKeyNode(driverInfFilesNk) || driverInfFilesNk.Length < 44)
+            {
+                return new OfflineDriverDatabaseResult
+                {
+                    HiveParsed = false,
+                    PublishedInfToPackageFolder = mappings,
+                    ErrorMessage = "DriverInfFiles key node is invalid."
+                };
+            }
+
+            var subListOffset = BinaryPrimitives.ReadUInt32LittleEndian(driverInfFilesNk.AsSpan(28, 4));
+            if (subListOffset != InvalidOffset)
+            {
+                var childOffsets = new List<uint>();
+                CollectSubKeyOffsets(stream, subListOffset, childOffsets, new HashSet<uint>(), 0, cancellationToken);
+
+                foreach (var childOffset in childOffsets)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var childNk = ReadCellPayload(stream, childOffset);
+                    if (childNk is null || !TryReadKeyName(childNk, out var infKeyName))
+                    {
+                        continue;
+                    }
+
+                    var values = ReadKeyValues(stream, childNk, cancellationToken);
+                    var packageFolder = GetStringValue(values, string.Empty);
+                    if (!string.IsNullOrWhiteSpace(infKeyName) && !string.IsNullOrWhiteSpace(packageFolder))
+                    {
+                        mappings[infKeyName] = packageFolder;
+                    }
+                }
+            }
+
+            return new OfflineDriverDatabaseResult
+            {
+                HiveParsed = true,
+                PublishedInfToPackageFolder = mappings
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new OfflineDriverDatabaseResult
+            {
+                HiveParsed = false,
+                PublishedInfToPackageFolder = mappings,
+                ErrorMessage = $"Unable to read offline DriverDatabase from SYSTEM hive: {ex.Message}"
+            };
+        }
+    }
+
+    private static void CollectSubKeyOffsets(
+        Stream stream,
+        uint listOffset,
+        List<uint> output,
+        HashSet<uint> visitedLists,
+        int depth,
+        CancellationToken cancellationToken)
+    {
+        if (depth > MaxSubListDepth || listOffset == InvalidOffset || !visitedLists.Add(listOffset))
+        {
+            return;
+        }
+
+        var listPayload = ReadCellPayload(stream, listOffset);
+        if (listPayload is null || listPayload.Length < 4)
+        {
+            return;
+        }
+
+        var sig0 = (char)listPayload[0];
+        var sig1 = (char)listPayload[1];
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(listPayload.AsSpan(2, 2));
+
+        if (sig0 == 'l' && (sig1 == 'f' || sig1 == 'h'))
+        {
+            for (var i = 0; i < count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entryPos = 4 + (i * 8);
+                if (entryPos + 8 > listPayload.Length) break;
+                output.Add(BinaryPrimitives.ReadUInt32LittleEndian(listPayload.AsSpan(entryPos, 4)));
+            }
+        }
+        else if (sig0 == 'l' && sig1 == 'i')
+        {
+            for (var i = 0; i < count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entryPos = 4 + (i * 4);
+                if (entryPos + 4 > listPayload.Length) break;
+                output.Add(BinaryPrimitives.ReadUInt32LittleEndian(listPayload.AsSpan(entryPos, 4)));
+            }
+        }
+        else if (sig0 == 'r' && sig1 == 'i')
+        {
+            for (var i = 0; i < count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entryPos = 4 + (i * 4);
+                if (entryPos + 4 > listPayload.Length) break;
+                var subList = BinaryPrimitives.ReadUInt32LittleEndian(listPayload.AsSpan(entryPos, 4));
+                CollectSubKeyOffsets(stream, subList, output, visitedLists, depth + 1, cancellationToken);
+            }
+        }
+    }
+
+    private static bool TryReadKeyName(byte[] nkPayload, out string keyName)
+    {
+        keyName = string.Empty;
+        if (!IsKeyNode(nkPayload) || nkPayload.Length < 76)
+        {
+            return false;
+        }
+
+        var flags = BinaryPrimitives.ReadUInt16LittleEndian(nkPayload.AsSpan(2, 2));
+        var nameLength = BinaryPrimitives.ReadUInt16LittleEndian(nkPayload.AsSpan(72, 2));
+        if (76 + nameLength > nkPayload.Length)
+        {
+            return false;
+        }
+
+        var isCompressed = (flags & 0x0020) != 0;
+        keyName = DecodeName(nkPayload.AsSpan(76, nameLength), isCompressed);
+        return true;
+    }
+
     private static uint? FindSubKeyOffset(
         Stream stream,
         byte[] nkPayload,

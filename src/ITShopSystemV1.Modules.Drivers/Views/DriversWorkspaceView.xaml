@@ -283,15 +283,15 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <Button Grid.Column="0"
-                                    Content="Start Scan"
+                                    Content="{Binding StartScanButtonText}"
                                     Style="{StaticResource DriversPrimaryButtonStyle}"
                                     Command="{Binding StartScanCommand}"
-                                    ToolTip="Scanning engine unavailable — scheduled for Phase 4" />
+                                    ToolTip="Scan the selected Windows target for installed drivers" />
                             <Button Grid.Column="2"
                                     Content="Stop Scan"
                                     Style="{StaticResource DriversDangerButtonStyle}"
                                     Command="{Binding StopScanCommand}"
-                                    ToolTip="Available during active scanning (Phase 4)" />
+                                    ToolTip="Cancel the active driver scan" />
                         </Grid>
 
                         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
@@ -583,12 +583,12 @@
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="4">
-                                    <TextBlock Text="SOURCE (PHASE 4)" Style="{StaticResource DriversFieldLabelStyle}" />
+                                    <TextBlock Text="SOURCE" Style="{StaticResource DriversFieldLabelStyle}" />
                                     <ComboBox Style="{StaticResource DriversComboBoxStyle}"
                                               ItemsSource="{Binding SourceOptions}"
                                               SelectedItem="{Binding SelectedSource}"
                                               IsEnabled="{Binding IsSourceFilterEnabled}"
-                                              ToolTip="Package source filtering (DriverStore, Windows INF, System32) will be enabled in Phase 4" />
+                                              ToolTip="Filter by package source (DriverStore, Windows INF)" />
                                 </StackPanel>
                             </Grid>
                         </StackPanel>

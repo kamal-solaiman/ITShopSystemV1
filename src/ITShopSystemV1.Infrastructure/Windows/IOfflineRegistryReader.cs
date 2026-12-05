@@ -21,11 +21,26 @@ public sealed record OfflineWindowsRegistryMetadata
 }
 
 /// <summary>
+/// Read-only mapping of published INF names (e.g. oem12.inf) to DriverStore package folder names from offline SYSTEM hive.
+/// </summary>
+public sealed record OfflineDriverDatabaseResult
+{
+    public bool HiveParsed { get; init; }
+    public IReadOnlyDictionary<string, string> PublishedInfToPackageFolder { get; init; } =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    public string ErrorMessage { get; init; } = string.Empty;
+}
+
+/// <summary>
 /// Reads metadata from offline Windows registry hives strictly read-only without loading hives into the live registry.
 /// </summary>
 public interface IOfflineRegistryReader
 {
     OfflineWindowsRegistryMetadata ReadSoftwareCurrentVersion(
         string softwareHivePath,
+        CancellationToken cancellationToken = default);
+
+    OfflineDriverDatabaseResult ReadSystemDriverInfMappings(
+        string systemHivePath,
         CancellationToken cancellationToken = default);
 }

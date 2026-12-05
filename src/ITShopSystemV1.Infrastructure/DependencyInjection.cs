@@ -1,4 +1,5 @@
 using ITShopSystemV1.Core.Interfaces;
+using ITShopSystemV1.Infrastructure.Drivers;
 using ITShopSystemV1.Infrastructure.FileSystem;
 using ITShopSystemV1.Infrastructure.Logging;
 using ITShopSystemV1.Infrastructure.Services;
@@ -40,6 +41,13 @@ public static class DependencyInjection
         services.AddSingleton<IOfflineRegistryReader, OfflineRegistryHiveReader>();
         services.AddSingleton<ICurrentWindowsRegistryReader, CurrentWindowsRegistryReader>();
         services.AddSingleton<IWindowsDetectionService, WindowsDetectionService>();
+
+        // Phase 4: Read-only Driver Scanning Engine
+        services.AddSingleton<IInfParser, WindowsInfParser>();
+        services.AddSingleton<IDriverClassifier, DriverClassificationService>();
+        services.AddSingleton<IDriverSignatureInspector, CatalogSignatureInspector>();
+        services.AddSingleton<IOnlineDriverEnumerator, WindowsOnlineDriverEnumerator>();
+        services.AddSingleton<IDriverScanningService, DriverScanningService>();
 
         return services;
     }

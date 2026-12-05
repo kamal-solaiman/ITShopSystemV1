@@ -135,12 +135,36 @@ public sealed class DriversWorkspaceViewModelTests
         public void SetText(string text) => CopiedText = text;
     }
 
+    private sealed class StubDriverScanningService : IDriverScanningService
+    {
+        public Func<WindowsInstallation, IProgress<DriverScanProgress>?, CancellationToken, Task<DriverScanResult>>? ScanHandler { get; set; }
+
+        public Task<DriverScanResult> ScanDriversAsync(
+            WindowsInstallation target,
+            IProgress<DriverScanProgress>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (ScanHandler is not null)
+            {
+                return ScanHandler(target, progress, cancellationToken);
+            }
+
+            return Task.FromResult(new DriverScanResult
+            {
+                TargetWindowsPath = target.SystemInfo.WindowsDirectory,
+                IsOnlineTarget = target.IsCurrentWindows,
+                SummaryMessage = "Stub scan complete"
+            });
+        }
+    }
+
     private static DriversWorkspaceViewModel CreateViewModel(
         string? pickedFolder = null,
         bool openFolderSucceeds = true,
         string? saveLogPath = null,
         StubClipboardService? clipboard = null,
-        StubWindowsDetectionService? detectionService = null)
+        StubWindowsDetectionService? detectionService = null,
+        StubDriverScanningService? scanningService = null)
     {
         var detector = detectionService ?? new StubWindowsDetectionService();
         return new DriversWorkspaceViewModel(
@@ -148,6 +172,7 @@ public sealed class DriversWorkspaceViewModelTests
             new StubEnvironmentInfoService(),
             new StubStorageDiscoveryService(detector.AllResult.Storage),
             detector,
+            scanningService ?? new StubDriverScanningService(),
             new StubFolderPickerService(pickedFolder),
             new StubFolderLauncherService(openFolderSucceeds),
             new StubSaveFilePickerService(saveLogPath),
@@ -571,5 +596,182 @@ public sealed class DriversWorkspaceViewModelTests
                 File.Delete(tempLogFile);
             }
         }
+    }
+
+    [Fact]
+    public async Task StartScanAsync_PopulatesDrivers_LogsLimitations_AndUpdatesSourceFilter()
+    {
+        var detectionService = new StubWindowsDetectionService
+        {
+            AllResult = new WindowsDetectionResult
+            {
+                OfflineInstallations =
+                [
+                    new WindowsInstallation
+                    {
+                        Id = "offline-d",
+                        IsCurrentWindows = false,
+                        PartitionId = "part-d",
+                        PartitionDisplay = "Data (D:)",
+                        Confidence = WindowsDetectionConfidence.ValidInstallation,
+                        ConfidenceReason = "Offline Windows 11 detected.",
+                        SystemInfo = new WindowsSystemInformation
+                        {
+                            ProductName = "Windows 11 Pro",
+                            WindowsDirectory = @"D:\Windows",
+                            Architecture = "x64"
+                        }
+                    }
+                ],
+                Storage = new StorageDiscoveryResult
+                {
+                    Partitions =
+                    [
+                        new StoragePartition
+                        {
+                            Id = "part-d",
+                            DriveLetter = "D:",
+                            RootPath = @"D:\",
+                            IsAccessible = true
+                        }
+                    ]
+                }
+            }
+        };
+
+        var scanningService = new StubDriverScanningService
+        {
+            ScanHandler = (target, progress, _) =>
+            {
+                progress?.Report(new DriverScanProgress
+                {
+                    Percentage = 50,
+                    Stage = "Scanning DriverStore",
+                    DiscoveredCount = 2,
+                    TotalCount = 2,
+                    Message = "Scanning packages..."
+                });
+
+                return Task.FromResult(new DriverScanResult
+                {
+                    TargetWindowsPath = target.SystemInfo.WindowsDirectory,
+                    IsOnlineTarget = false,
+                    Elapsed = TimeSpan.FromSeconds(2),
+                    Limitations = ["Offline signature trust is not host-verified."],
+                    SummaryMessage = "Discovered 2 driver package(s).",
+                    Packages =
+                    [
+                        new DriverPackageInfo
+                        {
+                            Id = "pkg-1",
+                            DriverName = "NVIDIA GeForce RTX",
+                            InfName = "oem4.inf",
+                            OriginalInfName = "nv_dispwi.inf",
+                            ProviderName = "NVIDIA",
+                            ManufacturerName = "NVIDIA",
+                            Version = "32.0.15.6094",
+                            Date = "08/14/2024",
+                            Category = DriverPackageCategory.Display,
+                            DriverClass = "Display",
+                            Architecture = "x64",
+                            PackageSource = "DriverStore",
+                            Status = DriverPackageStatus.Extractable
+                        },
+                        new DriverPackageInfo
+                        {
+                            Id = "pkg-2",
+                            DriverName = "Fallback INF Package",
+                            InfName = "oem9.inf",
+                            OriginalInfName = "oem9.inf",
+                            ProviderName = "Contoso",
+                            ManufacturerName = "Contoso",
+                            Version = "1.0.0.0",
+                            Date = "01/01/2024",
+                            Category = DriverPackageCategory.Other,
+                            DriverClass = "Other",
+                            Architecture = "x64",
+                            PackageSource = "Windows INF",
+                            Status = DriverPackageStatus.Analyzed
+                        }
+                    ]
+                });
+            }
+        };
+
+        var vm = CreateViewModel(detectionService: detectionService, scanningService: scanningService);
+        await vm.RefreshDetectionAsync();
+        vm.SelectedScanMode = DriverScanMode.OfflineWindows;
+
+        Assert.True(vm.StartScanCommand.CanExecute(null));
+        Assert.Equal("Start Scan", vm.StartScanButtonText);
+
+        await vm.StartScanAsync();
+
+        Assert.Equal(2, vm.TotalDriversCount);
+        Assert.Equal(100, vm.ScanProgress);
+        Assert.Equal("Refresh Scan", vm.StartScanButtonText);
+        Assert.True(vm.IsSourceFilterEnabled);
+        Assert.Contains("DriverStore", vm.SourceOptions);
+        Assert.Contains("Windows INF", vm.SourceOptions);
+        Assert.Contains(vm.ActivityLogs, l => l.Operation == "Offline Scope");
+
+        vm.SelectedSource = "Windows INF";
+        Assert.Single(vm.FilteredDrivers);
+        Assert.Equal("Fallback INF Package", vm.FilteredDrivers[0].DriverName);
+
+        // Switching back to CurrentWindows (unavailable in this stub) clears stale offline drivers.
+        vm.SelectedScanMode = DriverScanMode.CurrentWindows;
+        Assert.Empty(vm.AllDrivers);
+        Assert.Equal("Start Scan", vm.StartScanButtonText);
+    }
+
+    [Fact]
+    public async Task StopScanCommand_CancelsActiveScanCleanly()
+    {
+        var scanStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var detectionService = new StubWindowsDetectionService
+        {
+            AllResult = new WindowsDetectionResult
+            {
+                CurrentInstallation = new WindowsInstallation
+                {
+                    Id = "current",
+                    IsCurrentWindows = true,
+                    Confidence = WindowsDetectionConfidence.ValidInstallation,
+                    ConfidenceReason = "Current Windows valid.",
+                    SystemInfo = new WindowsSystemInformation
+                    {
+                        ProductName = "Windows 11",
+                        WindowsDirectory = @"C:\Windows"
+                    }
+                }
+            }
+        };
+
+        var scanningService = new StubDriverScanningService
+        {
+            ScanHandler = async (target, _, ct) =>
+            {
+                scanStarted.TrySetResult();
+                await Task.Delay(TimeSpan.FromSeconds(10), ct);
+                return new DriverScanResult { TargetWindowsPath = target.SystemInfo.WindowsDirectory };
+            }
+        };
+
+        var vm = CreateViewModel(detectionService: detectionService, scanningService: scanningService);
+        await vm.RefreshDetectionAsync();
+
+        var scanTask = vm.StartScanAsync();
+        await scanStarted.Task;
+
+        Assert.True(vm.IsScanning);
+        Assert.True(vm.StopScanCommand.CanExecute(null));
+
+        vm.StopScanCommand.Execute(null);
+        await scanTask;
+
+        Assert.False(vm.IsScanning);
+        Assert.Equal("Scan Cancelled", vm.ScanStatusText);
+        Assert.Empty(vm.AllDrivers);
     }
 }
