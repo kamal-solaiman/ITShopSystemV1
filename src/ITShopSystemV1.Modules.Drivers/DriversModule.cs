@@ -36,6 +36,7 @@ public sealed class DriversModule : IApplicationModule
         services.AddSingleton<IFolderLauncherService, WindowsFolderLauncherService>();
         services.AddSingleton<ISaveFilePickerService, WpfSaveFilePickerService>();
         services.AddSingleton<IClipboardService, WpfClipboardService>();
+        services.AddSingleton<IUserConfirmationService, WpfUserConfirmationService>();
 
         services.AddTransient<DriversWorkspaceViewModel>();
         services.AddTransient<DriversWorkspaceView>();

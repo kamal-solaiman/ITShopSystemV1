@@ -1,0 +1,144 @@
+using System.IO;
+using System.Security.Cryptography;
+
+namespace ITShopSystemV1.Infrastructure.Drivers;
+
+/// <summary>
+/// Verifies extracted driver package completeness by checking file existence, byte sizes,
+/// INF/CAT/SYS presence, and streaming SHA-256 hashes.
+/// </summary>
+public sealed class DriverPackageVerifier : IPackageIntegrityVerifier
+{
+    private const int BufferSize = 81920;
+
+    public async Task<PackageVerificationResult> VerifyAsync(
+        IReadOnlyList<ExtractedFileExpectation> files,
+        bool expectCatalogFile,
+        bool verifySha256,
+        CancellationToken cancellationToken = default)
+    {
+        if (files is null || files.Count == 0)
+        {
+            return new PackageVerificationResult
+            {
+                IsValid = false,
+                FailureReason = "No files were extracted for verification."
+            };
+        }
+
+        var infPresent = false;
+        var catPresent = false;
+        var sysCount = 0;
+
+        foreach (var file in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (!File.Exists(file.DestinationFilePath))
+            {
+                return new PackageVerificationResult
+                {
+                    IsValid = false,
+                    VerifiedInfPresent = infPresent,
+                    VerifiedCatPresent = catPresent,
+                    VerifiedSysCount = sysCount,
+                    FailureReason = $"Missing extracted file: {Path.GetFileName(file.DestinationFilePath)}"
+                };
+            }
+
+            var destInfo = new FileInfo(file.DestinationFilePath);
+            if (destInfo.Length != file.ExpectedLength)
+            {
+                return new PackageVerificationResult
+                {
+                    IsValid = false,
+                    VerifiedInfPresent = infPresent,
+                    VerifiedCatPresent = catPresent,
+                    VerifiedSysCount = sysCount,
+                    FailureReason = $"Size mismatch for '{Path.GetFileName(file.DestinationFilePath)}': expected {file.ExpectedLength} bytes, got {destInfo.Length} bytes."
+                };
+            }
+
+            if (verifySha256)
+            {
+                var sourceHash = await ComputeSha256Async(file.SourceFilePath, cancellationToken).ConfigureAwait(false);
+                var destHash = await ComputeSha256Async(file.DestinationFilePath, cancellationToken).ConfigureAwait(false);
+
+                if (!sourceHash.AsSpan().SequenceEqual(destHash))
+                {
+                    return new PackageVerificationResult
+                    {
+                        IsValid = false,
+                        VerifiedInfPresent = infPresent,
+                        VerifiedCatPresent = catPresent,
+                        VerifiedSysCount = sysCount,
+                        Sha256Verified = false,
+                        FailureReason = $"SHA-256 hash mismatch for '{Path.GetFileName(file.DestinationFilePath)}'."
+                    };
+                }
+            }
+
+            if (file.DestinationFilePath.EndsWith(".inf", StringComparison.OrdinalIgnoreCase))
+            {
+                infPresent = true;
+            }
+            else if (file.DestinationFilePath.EndsWith(".cat", StringComparison.OrdinalIgnoreCase))
+            {
+                catPresent = true;
+            }
+            else if (file.DestinationFilePath.EndsWith(".sys", StringComparison.OrdinalIgnoreCase))
+            {
+                sysCount++;
+            }
+        }
+
+        if (!infPresent)
+        {
+            return new PackageVerificationResult
+            {
+                IsValid = false,
+                VerifiedInfPresent = false,
+                VerifiedCatPresent = catPresent,
+                VerifiedSysCount = sysCount,
+                Sha256Verified = verifySha256,
+                FailureReason = "Extracted package is missing its required .inf setup file."
+            };
+        }
+
+        if (expectCatalogFile && !catPresent)
+        {
+            return new PackageVerificationResult
+            {
+                IsValid = false,
+                VerifiedInfPresent = true,
+                VerifiedCatPresent = false,
+                VerifiedSysCount = sysCount,
+                Sha256Verified = verifySha256,
+                FailureReason = "Extracted package is missing its expected .cat catalog signature file."
+            };
+        }
+
+        return new PackageVerificationResult
+        {
+            IsValid = true,
+            VerifiedInfPresent = infPresent,
+            VerifiedCatPresent = catPresent,
+            VerifiedSysCount = sysCount,
+            Sha256Verified = verifySha256
+        };
+    }
+
+    private static async Task<byte[]> ComputeSha256Async(string filePath, CancellationToken cancellationToken)
+    {
+        using var sha256 = SHA256.Create();
+        await using var stream = new FileStream(
+            filePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            BufferSize,
+            useAsync: true);
+
+        return await sha256.ComputeHashAsync(stream, cancellationToken).ConfigureAwait(false);
+    }
+}

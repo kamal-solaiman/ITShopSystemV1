@@ -49,6 +49,12 @@ public static class DependencyInjection
         services.AddSingleton<IOnlineDriverEnumerator, WindowsOnlineDriverEnumerator>();
         services.AddSingleton<IDriverScanningService, DriverScanningService>();
 
+        // Phase 5: Driver Extraction Engine
+        services.AddSingleton<IOnlinePackageResolver, WindowsOnlinePackageResolver>();
+        services.AddSingleton<IPackageIntegrityVerifier, DriverPackageVerifier>();
+        services.AddSingleton<IDiskSpaceProvider, SystemDiskSpaceProvider>();
+        services.AddSingleton<IDriverExtractionService, DriverExtractionService>();
+
         return services;
     }
 }

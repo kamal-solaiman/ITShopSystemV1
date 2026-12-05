@@ -118,11 +118,19 @@ public sealed class DriverScanningService : IDriverScanningService
             // Track matched oem*.inf files so any orphaned/unmatched oem*.inf in Windows\INF is still scanned.
             var matchedPublishedInfs = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
 
-            // Offline fallback header map (only needed when offline SYSTEM hive couldn't provide oem*.inf -> package mapping).
+            // Offline fallback header map for any oem*.inf not already resolved from the offline SYSTEM hive.
             Dictionary<string, string>? offlineSignatureToOemInf = null;
-            if (!isOnline && folderToPublishedInf.Count == 0 && oemFilePaths.Count > 0)
+            if (!isOnline && oemFilePaths.Count > 0)
             {
-                offlineSignatureToOemInf = BuildOfflineOemSignatureLookup(oemFilePaths, cancellationToken);
+                var mappedOemNames = new HashSet<string>(folderToPublishedInf.Values, StringComparer.OrdinalIgnoreCase);
+                var unmappedOemFiles = oemFilePaths
+                    .Where(p => !mappedOemNames.Contains(Path.GetFileName(p)))
+                    .ToList();
+
+                if (unmappedOemFiles.Count > 0)
+                {
+                    offlineSignatureToOemInf = BuildOfflineOemSignatureLookup(unmappedOemFiles, cancellationToken);
+                }
             }
 
             // If DriverStore\FileRepository doesn't exist or is empty, also scan Windows\INF\*.inf directly.

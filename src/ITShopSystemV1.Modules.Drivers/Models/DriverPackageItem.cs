@@ -21,9 +21,12 @@ public sealed class DriverPackageItem : ObservableObject
     public string DriverClass { get; init; } = string.Empty;
     public required string InfName { get; init; }
     public string OriginalInfName { get; init; } = string.Empty;
+    public string PublishedInfName { get; init; } = string.Empty;
+    public string InfPath { get; init; } = string.Empty;
     public string ClassGuid { get; init; } = string.Empty;
     public required string Architecture { get; init; }
     public long SizeBytes { get; init; }
+    public bool IsInbox { get; init; }
     public string PackageSource { get; init; } = string.Empty;
     public string PackageLocation { get; init; } = string.Empty;
     public string CatalogFile { get; init; } = string.Empty;
@@ -32,6 +35,7 @@ public sealed class DriverPackageItem : ObservableObject
     public IReadOnlyList<string> IncludedFiles { get; init; } = Array.Empty<string>();
     public DriverAnalysisStatus Status { get; init; }
     public string StatusReason { get; init; } = string.Empty;
+    public DriverPackageInfo? SourcePackage { get; init; }
 
     public bool IsSelected
     {
@@ -110,9 +114,12 @@ public sealed class DriverPackageItem : ObservableObject
             DriverClass = info.DriverClass,
             InfName = info.InfName,
             OriginalInfName = info.OriginalInfName,
+            PublishedInfName = info.PublishedInfName,
+            InfPath = info.InfPath,
             ClassGuid = info.ClassGuid,
             Architecture = info.Architecture,
             SizeBytes = info.SizeBytes,
+            IsInbox = info.IsInbox,
             PackageSource = info.PackageSource,
             PackageLocation = info.PackageLocation,
             CatalogFile = info.CatalogFile,
@@ -120,9 +127,75 @@ public sealed class DriverPackageItem : ObservableObject
             HardwareIds = info.HardwareIds,
             IncludedFiles = info.IncludedFiles,
             Status = MapStatus(info.Status),
-            StatusReason = info.StatusReason
+            StatusReason = info.StatusReason,
+            SourcePackage = info
         };
     }
+
+    public DriverPackageInfo ToCorePackage()
+    {
+        if (SourcePackage is not null)
+        {
+            return SourcePackage;
+        }
+
+        return new DriverPackageInfo
+        {
+            Id = Id,
+            DriverName = DriverName,
+            InfName = InfName,
+            OriginalInfName = OriginalInfName,
+            PublishedInfName = PublishedInfName,
+            ProviderName = Provider,
+            ManufacturerName = Manufacturer,
+            Version = Version,
+            Date = Date,
+            Category = MapToCoreCategory(Category),
+            DriverClass = DriverClass,
+            ClassGuid = ClassGuid,
+            Architecture = Architecture,
+            InfPath = InfPath,
+            PackageSource = PackageSource,
+            PackageLocation = PackageLocation,
+            CatalogFile = CatalogFile,
+            DigitalSignature = DigitalSignature,
+            SizeBytes = SizeBytes,
+            IsInbox = IsInbox,
+            HardwareIds = HardwareIds,
+            IncludedFiles = IncludedFiles,
+            Status = MapToCoreStatus(Status),
+            StatusReason = StatusReason
+        };
+    }
+
+    public static DriverPackageCategory MapToCoreCategory(DriverCategory category) => category switch
+    {
+        DriverCategory.Display => DriverPackageCategory.Display,
+        DriverCategory.Audio => DriverPackageCategory.Audio,
+        DriverCategory.Network => DriverPackageCategory.Network,
+        DriverCategory.Bluetooth => DriverPackageCategory.Bluetooth,
+        DriverCategory.Chipset => DriverPackageCategory.Chipset,
+        DriverCategory.Storage => DriverPackageCategory.Storage,
+        DriverCategory.USB => DriverPackageCategory.USB,
+        DriverCategory.HID => DriverPackageCategory.HID,
+        DriverCategory.Keyboard => DriverPackageCategory.Keyboard,
+        DriverCategory.Mouse => DriverPackageCategory.Mouse,
+        DriverCategory.Printer => DriverPackageCategory.Printer,
+        DriverCategory.Camera => DriverPackageCategory.Camera,
+        DriverCategory.Monitor => DriverPackageCategory.Monitor,
+        DriverCategory.System => DriverPackageCategory.System,
+        DriverCategory.Firmware => DriverPackageCategory.Firmware,
+        _ => DriverPackageCategory.Other
+    };
+
+    private static DriverPackageStatus MapToCoreStatus(DriverAnalysisStatus status) => status switch
+    {
+        DriverAnalysisStatus.Analyzed => DriverPackageStatus.Analyzed,
+        DriverAnalysisStatus.Extractable => DriverPackageStatus.Extractable,
+        DriverAnalysisStatus.FailedAnalysis => DriverPackageStatus.FailedAnalysis,
+        DriverAnalysisStatus.Skipped => DriverPackageStatus.Skipped,
+        _ => DriverPackageStatus.Analyzed
+    };
 
     private static DriverCategory MapCategory(DriverPackageCategory category) => category switch
     {

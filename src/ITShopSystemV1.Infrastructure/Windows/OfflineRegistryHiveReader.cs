@@ -260,14 +260,18 @@ public sealed class OfflineRegistryHiveReader : IOfflineRegistryReader
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var childNk = ReadCellPayload(stream, childOffset);
-                    if (childNk is null || !TryReadKeyName(childNk, out var infKeyName))
+                    if (childNk is null ||
+                        !TryReadKeyName(childNk, out var infKeyName) ||
+                        !infKeyName.StartsWith("oem", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
 
                     var values = ReadKeyValues(stream, childNk, cancellationToken);
-                    var packageFolder = GetStringValue(values, string.Empty);
-                    if (!string.IsNullOrWhiteSpace(infKeyName) && !string.IsNullOrWhiteSpace(packageFolder))
+                    var packageFolder = FirstNonEmpty(
+                        GetStringValue(values, string.Empty),
+                        GetStringValue(values, "Active"));
+                    if (!string.IsNullOrWhiteSpace(packageFolder))
                     {
                         mappings[infKeyName] = packageFolder;
                     }
