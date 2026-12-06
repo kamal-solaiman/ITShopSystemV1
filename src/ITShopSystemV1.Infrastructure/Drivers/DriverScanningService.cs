@@ -417,7 +417,7 @@ public sealed class DriverScanningService : IDriverScanningService
         ConcurrentBag<DriverScanIssue> issues,
         CancellationToken cancellationToken)
     {
-        var folderName = Path.GetFileName(pkgFolder);
+        var folderName = Path.GetFileName(pkgFolder) ?? pkgFolder;
         List<string> allFiles;
         long totalSizeBytes = 0;
 
@@ -615,7 +615,7 @@ public sealed class DriverScanningService : IDriverScanningService
     {
         var parsed = _infParser.Parse(infPath, cancellationToken);
         var normalizedPath = NormalizePath(infPath);
-        var fileName = Path.GetFileName(infPath);
+        var fileName = Path.GetFileName(infPath) ?? infPath;
 
         long sizeBytes = 0;
         try

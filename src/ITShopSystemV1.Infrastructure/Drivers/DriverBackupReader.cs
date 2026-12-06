@@ -639,7 +639,7 @@ public sealed class DriverBackupReader : IDriverBackupReader
             return parsedInf.ArchitectureHint;
         }
 
-        var folderName = Path.GetFileName(packageDir);
+        var folderName = Path.GetFileName(packageDir) ?? string.Empty;
         if (folderName.Contains("_amd64_", StringComparison.OrdinalIgnoreCase))
         {
             return "x64";
