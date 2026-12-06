@@ -219,7 +219,9 @@ public sealed class DriversWorkspaceViewModelTests
                 OverallStatus = OperationStatus.Success,
                 TargetWindowsPath = options.TargetWindows.SystemInfo.WindowsDirectory,
                 IsOnlineTarget = options.TargetWindows.IsCurrentWindows,
-                Mode = options.Mode,
+                RestorationMethodSummary = options.TargetWindows.IsCurrentWindows
+                    ? "PnPUtil (pnputil.exe /add-driver /install)"
+                    : "DISM Offline Servicing",
                 TotalSelected = options.SelectedPackages.Count,
                 InstalledCount = options.TargetWindows.IsCurrentWindows ? options.SelectedPackages.Count : 0,
                 AddedToOfflineImageCount = options.TargetWindows.IsCurrentWindows ? 0 : options.SelectedPackages.Count,
@@ -1232,7 +1234,7 @@ public sealed class DriversWorkspaceViewModelTests
             OverallStatus = OperationStatus.PartialSuccess,
             TargetWindowsPath = opts.TargetWindows.SystemInfo.WindowsDirectory,
             IsOnlineTarget = true,
-            Mode = opts.Mode,
+            RestorationMethodSummary = "PnPUtil (pnputil.exe /add-driver /install)",
             TotalSelected = 2,
             InstalledCount = 1,
             SkippedCount = 1,
