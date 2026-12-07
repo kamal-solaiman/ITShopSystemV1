@@ -6,7 +6,8 @@ public sealed record ExtractedFileExpectation(
     string SourceFilePath,
     string DestinationFilePath,
     string RelativePath,
-    long ExpectedLength);
+    long ExpectedLength,
+    string? PrecomputedSourceSha256 = null);
 
 public sealed record PackageVerificationResult
 {

@@ -435,7 +435,7 @@ public sealed class DriverBackupReader : IDriverBackupReader
             IsValidForRestoration = isValid,
             AssociatedHardwareIds = hardwareIds,
             AssociatedDeviceDescriptions = deviceDescriptions,
-            FileHashes = entry.FileHashes,
+            FileHashes = entry.FileHashes ?? Array.Empty<ExtractedFileHashInfo>(),
             IncludedFiles = includedFiles,
             ValidationWarnings = pkgWarnings,
             ValidationErrors = pkgErrors

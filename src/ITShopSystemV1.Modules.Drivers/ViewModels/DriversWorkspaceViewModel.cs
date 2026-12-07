@@ -80,6 +80,9 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     private string _destinationFolder;
     private bool _preservePackageStructure = true;
     private bool _verifyExtractedFiles = true;
+    private bool _includeInboxDrivers;
+    private bool _keepLatestVersionOnly;
+    private bool _activeDriversOnly;
     private bool _openFolderOnCompletion;
     private DriverCategory _selectedExtractionCategory = DriverCategory.Display;
     private int _extractionTotalCount;
@@ -697,6 +700,36 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
     {
         get => _verifyExtractedFiles;
         set => SetProperty(ref _verifyExtractedFiles, value);
+    }
+
+    /// <summary>
+    /// When false (default) Microsoft inbox packages are excluded from extraction so the backup contains only
+    /// third-party drivers.
+    /// </summary>
+    public bool IncludeInboxDrivers
+    {
+        get => _includeInboxDrivers;
+        set => SetProperty(ref _includeInboxDrivers, value);
+    }
+
+    /// <summary>
+    /// When true, "Extract All" / "By Category" keep only the newest version of each driver. Packages selected one
+    /// by one are never dropped.
+    /// </summary>
+    public bool KeepLatestVersionOnly
+    {
+        get => _keepLatestVersionOnly;
+        set => SetProperty(ref _keepLatestVersionOnly, value);
+    }
+
+    /// <summary>
+    /// When true, "Extract All" / "By Category" only extract drivers bound to installed devices of this PC.
+    /// Offline Windows cannot be checked, so everything is kept there.
+    /// </summary>
+    public bool ActiveDriversOnly
+    {
+        get => _activeDriversOnly;
+        set => SetProperty(ref _activeDriversOnly, value);
     }
 
     public bool OpenFolderOnCompletion
@@ -1425,7 +1458,10 @@ public sealed class DriversWorkspaceViewModel : ObservableObject, INavigableView
             DestinationRoot = DestinationFolder,
             PreservePackageStructure = PreservePackageStructure,
             VerifyExtractedFiles = VerifyExtractedFiles,
-            ExistingBehavior = ExistingDestinationBehavior.FailIfExists
+            ExistingBehavior = ExistingDestinationBehavior.FailIfExists,
+            ExcludeInboxPackages = !IncludeInboxDrivers,
+            KeepLatestVersionOnly = KeepLatestVersionOnly,
+            ActiveDriversOnly = ActiveDriversOnly
         };
 
         var existingConflicts = _driverExtractionService.DetectExistingConflicts(initialRequest);

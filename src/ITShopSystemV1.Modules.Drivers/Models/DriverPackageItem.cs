@@ -27,6 +27,7 @@ public sealed class DriverPackageItem : ObservableObject
     public required string Architecture { get; init; }
     public long SizeBytes { get; init; }
     public bool IsInbox { get; init; }
+    public bool? IsInUse { get; init; }
     public string PackageSource { get; init; } = string.Empty;
     public string PackageLocation { get; init; } = string.Empty;
     public string CatalogFile { get; init; } = string.Empty;
@@ -121,6 +122,7 @@ public sealed class DriverPackageItem : ObservableObject
             Architecture = info.Architecture,
             SizeBytes = info.SizeBytes,
             IsInbox = info.IsInbox,
+            IsInUse = info.IsInUse,
             PackageSource = info.PackageSource,
             PackageLocation = info.PackageLocation,
             CatalogFile = info.CatalogFile,
@@ -163,6 +165,7 @@ public sealed class DriverPackageItem : ObservableObject
             DigitalSignature = DigitalSignature,
             SizeBytes = SizeBytes,
             IsInbox = IsInbox,
+            IsInUse = IsInUse,
             HardwareIds = HardwareIds,
             DeviceDescriptions = DeviceDescriptions,
             IncludedFiles = IncludedFiles,

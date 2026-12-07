@@ -28,7 +28,7 @@ public sealed class JsonBackupManifestWriter : IBackupManifestWriter
         Directory.CreateDirectory(infoDir);
 
         var manifestPath = Path.Combine(infoDir, DriverBackupCategoryMapper.ManifestFileName);
-        var mergedManifest = await MergeWithExistingIfPresentAsync(manifestPath, manifest, cancellationToken).ConfigureAwait(false);
+        var mergedManifest = await MergeWithExistingIfPresentAsync(backupRootDirectory, manifestPath, manifest, cancellationToken).ConfigureAwait(false);
 
         var tempPath = manifestPath + ".itshop_part";
         await using (var stream = new FileStream(
@@ -41,6 +41,7 @@ public sealed class JsonBackupManifestWriter : IBackupManifestWriter
         {
             await JsonSerializer.SerializeAsync(stream, mergedManifest, SerializerOptions, cancellationToken).ConfigureAwait(false);
             await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            stream.Flush(flushToDisk: true);
         }
 
         File.Move(tempPath, manifestPath, overwrite: true);
@@ -48,6 +49,7 @@ public sealed class JsonBackupManifestWriter : IBackupManifestWriter
     }
 
     private static async Task<DriverBackupManifest> MergeWithExistingIfPresentAsync(
+        string backupRootDirectory,
         string manifestPath,
         DriverBackupManifest current,
         CancellationToken cancellationToken)
@@ -77,18 +79,27 @@ public sealed class JsonBackupManifestWriter : IBackupManifestWriter
                 return current;
             }
 
-            var mergedById = new Dictionary<string, DriverBackupManifestPackage>(StringComparer.OrdinalIgnoreCase);
+            // Identity = the package folder inside the backup. PackageId is derived from the *source* INF path
+            // (including its drive letter, which changes between sessions/WinPE), so it cannot be the merge key.
+            var mergedByKey = new Dictionary<string, DriverBackupManifestPackage>(StringComparer.OrdinalIgnoreCase);
             foreach (var prev in existing.Packages)
             {
-                mergedById[prev.PackageId] = prev;
+                // Drop stale entries whose package folder no longer exists in the backup.
+                if (!string.IsNullOrWhiteSpace(prev.PackageDirectory) &&
+                    !Directory.Exists(Path.Combine(backupRootDirectory, prev.PackageDirectory)))
+                {
+                    continue;
+                }
+
+                mergedByKey[BuildMergeKey(prev)] = prev;
             }
 
             foreach (var updated in current.Packages)
             {
-                mergedById[updated.PackageId] = updated;
+                mergedByKey[BuildMergeKey(updated)] = updated;
             }
 
-            var mergedPackages = mergedById.Values
+            var mergedPackages = mergedByKey.Values
                 .OrderBy(p => p.CategoryFolder, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(p => p.OriginalInf, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
@@ -117,7 +128,34 @@ public sealed class JsonBackupManifestWriter : IBackupManifestWriter
         }
         catch
         {
+            // Never silently destroy an unreadable manifest: keep a copy before it gets replaced.
+            TryBackupUnreadableManifest(manifestPath);
             return current;
+        }
+    }
+
+    private static string BuildMergeKey(DriverBackupManifestPackage package)
+    {
+        var directory = (package.PackageDirectory ?? string.Empty)
+            .Replace('/', '\\')
+            .Trim()
+            .TrimEnd('\\');
+
+        return !string.IsNullOrWhiteSpace(directory)
+            ? $"dir:{directory}"
+            : $"id:{package.PackageId}";
+    }
+
+    private static void TryBackupUnreadableManifest(string manifestPath)
+    {
+        try
+        {
+            var backupPath = $"{manifestPath}.corrupt-{DateTime.UtcNow:yyyyMMddHHmmss}.bak";
+            File.Copy(manifestPath, backupPath, overwrite: false);
+        }
+        catch
+        {
+            // Best effort only.
         }
     }
 }

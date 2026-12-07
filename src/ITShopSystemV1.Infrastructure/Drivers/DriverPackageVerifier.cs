@@ -61,13 +61,22 @@ public sealed class DriverPackageVerifier : IPackageIntegrityVerifier
                 };
             }
 
+            // When the copy step already hashed the source while reading it (single pass), reuse that value
+            // instead of reading the source again.
+            var precomputedSourceHex = string.IsNullOrWhiteSpace(file.PrecomputedSourceSha256)
+                ? null
+                : file.PrecomputedSourceSha256.Trim().ToUpperInvariant();
+
             string sha256Hex;
             if (verifySha256)
             {
-                var sourceHash = await ComputeSha256Async(file.SourceFilePath, cancellationToken).ConfigureAwait(false);
                 var destHash = await ComputeSha256Async(file.DestinationFilePath, cancellationToken).ConfigureAwait(false);
+                var destHex = Convert.ToHexString(destHash);
 
-                if (!sourceHash.AsSpan().SequenceEqual(destHash))
+                var sourceHex = precomputedSourceHex
+                    ?? Convert.ToHexString(await ComputeSha256Async(file.SourceFilePath, cancellationToken).ConfigureAwait(false));
+
+                if (!string.Equals(sourceHex, destHex, StringComparison.OrdinalIgnoreCase))
                 {
                     return new PackageVerificationResult
                     {
@@ -80,7 +89,11 @@ public sealed class DriverPackageVerifier : IPackageIntegrityVerifier
                     };
                 }
 
-                sha256Hex = Convert.ToHexString(destHash);
+                sha256Hex = destHex;
+            }
+            else if (precomputedSourceHex is not null)
+            {
+                sha256Hex = precomputedSourceHex;
             }
             else
             {

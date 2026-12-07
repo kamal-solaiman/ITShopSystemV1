@@ -47,6 +47,7 @@ public static class DependencyInjection
         services.AddSingleton<IDriverClassifier, DriverClassificationService>();
         services.AddSingleton<IDriverSignatureInspector, CatalogSignatureInspector>();
         services.AddSingleton<IOnlineDriverEnumerator, WindowsOnlineDriverEnumerator>();
+        services.AddSingleton<IInstalledDriverUsageReader, WindowsInstalledDriverUsageReader>();
         services.AddSingleton<IDriverScanningService, DriverScanningService>();
 
         // Phase 5: Driver Extraction Engine & Organized Backup

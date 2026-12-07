@@ -135,6 +135,7 @@ public sealed class DriverRestorationService : IDriverRestorationService
             const string skippedMsg = "No backup driver packages matched the requested restoration selection.";
             return new DriverRestorationResult
             {
+                Mode = options.Mode,
                 OverallStatus = OperationStatus.Skipped,
                 IsOnlineTarget = isOnlineTarget,
                 BackupRootPath = discovery.BackupRootPath,
@@ -415,6 +416,7 @@ public sealed class DriverRestorationService : IDriverRestorationService
 
         return new DriverRestorationResult
         {
+            Mode = options.Mode,
             OverallStatus = overallStatus,
             IsOnlineTarget = isOnlineTarget,
             BackupRootPath = discovery.BackupRootPath,

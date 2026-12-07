@@ -31,5 +31,12 @@ public sealed record DriverPackageExtractionResult
     public IReadOnlyList<string> AssociatedHardwareIds { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> AssociatedDeviceDescriptions { get; init; } = Array.Empty<string>();
     public IReadOnlyList<ExtractedFileHashInfo> FileHashes { get; init; } = Array.Empty<ExtractedFileHashInfo>();
+    public IReadOnlyList<string> MissingFiles { get; init; } = Array.Empty<string>();
+
+    /// <summary>Length of the longest destination file path of the package (0 when not computed).</summary>
+    public int MaxDestinationPathLength { get; init; }
+
+    /// <summary>Number of destination file paths longer than the classic Windows MAX_PATH limit (259 characters).</summary>
+    public int LongPathCount { get; init; }
     public string Message { get; init; } = string.Empty;
 }

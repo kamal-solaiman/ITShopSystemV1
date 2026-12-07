@@ -27,6 +27,12 @@ public sealed record DriverPackageInfo
     public string DigitalSignature { get; init; } = "Unavailable";
     public long SizeBytes { get; init; }
     public bool IsInbox { get; init; }
+
+    /// <summary>
+    /// Whether an installed device is currently bound to this package (online scans only):
+    /// true = bound, false = not bound, null = unknown (e.g. offline Windows installation).
+    /// </summary>
+    public bool? IsInUse { get; init; }
     public bool IsPublishedOem => !string.IsNullOrWhiteSpace(PublishedInfName);
     public IReadOnlyList<string> HardwareIds { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> DeviceDescriptions { get; init; } = Array.Empty<string>();

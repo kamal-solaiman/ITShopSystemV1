@@ -8,6 +8,7 @@ namespace ITShopSystemV1.Core.Models;
 public sealed record DriverRestorationResult
 {
     public OperationStatus OverallStatus { get; init; } = OperationStatus.Failed;
+    public DriverRestorationMode Mode { get; init; }
     public bool IsOnlineTarget { get; init; }
     public string BackupRootPath { get; init; } = string.Empty;
     public string TargetWindowsPath { get; init; } = string.Empty;

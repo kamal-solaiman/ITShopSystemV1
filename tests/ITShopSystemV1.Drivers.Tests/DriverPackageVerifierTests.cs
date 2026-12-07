@@ -103,4 +103,50 @@ public sealed class DriverPackageVerifierTests : IDisposable
         Assert.False(result.IsValid);
         Assert.False(result.VerifiedCatPresent);
     }
+
+    [Fact]
+    public async Task VerifyAsync_PrecomputedSourceHashMatchingDestination_SucceedsWithoutRereadingSource()
+    {
+        var srcDir = Path.Combine(_rootDir, "src-pre");
+        var dstDir = Path.Combine(_rootDir, "dst-pre");
+        Directory.CreateDirectory(srcDir);
+        Directory.CreateDirectory(dstDir);
+
+        var bytes = new byte[] { 1, 2, 3, 4 };
+        var srcInf = Path.Combine(srcDir, "test.inf");
+        var dstInf = Path.Combine(dstDir, "test.inf");
+        File.WriteAllBytes(dstInf, bytes);
+        // Source file intentionally absent: the precomputed hash must be trusted instead of re-reading it.
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+
+        var result = await _verifier.VerifyAsync(
+            [new ExtractedFileExpectation(srcInf, dstInf, "test.inf", bytes.Length, hash)],
+            expectCatalogFile: false,
+            verifySha256: true);
+
+        Assert.True(result.IsValid);
+        Assert.Equal(hash, result.FileHashes[0].Sha256);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_PrecomputedSourceHashDiffersFromDestination_FailsVerification()
+    {
+        var srcDir = Path.Combine(_rootDir, "src-pre2");
+        var dstDir = Path.Combine(_rootDir, "dst-pre2");
+        Directory.CreateDirectory(srcDir);
+        Directory.CreateDirectory(dstDir);
+
+        var srcInf = Path.Combine(srcDir, "test.inf");
+        var dstInf = Path.Combine(dstDir, "test.inf");
+        File.WriteAllBytes(dstInf, [1, 2, 3, 9]);
+        var wrongHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(new byte[] { 1, 2, 3, 4 }));
+
+        var result = await _verifier.VerifyAsync(
+            [new ExtractedFileExpectation(srcInf, dstInf, "test.inf", 4, wrongHash)],
+            expectCatalogFile: false,
+            verifySha256: true);
+
+        Assert.False(result.IsValid);
+        Assert.Contains("SHA-256", result.FailureReason);
+    }
 }

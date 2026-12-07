@@ -22,6 +22,7 @@ public sealed class DriverScanningService : IDriverScanningService
     private readonly IOnlineDriverEnumerator _onlineEnumerator;
     private readonly IOfflineRegistryReader _offlineRegistryReader;
     private readonly IPeMetadataReader _peMetadataReader;
+    private readonly IInstalledDriverUsageReader? _usageReader;
     private readonly IAppLogger _logger;
 
     public DriverScanningService(
@@ -31,7 +32,8 @@ public sealed class DriverScanningService : IDriverScanningService
         IOnlineDriverEnumerator onlineEnumerator,
         IOfflineRegistryReader offlineRegistryReader,
         IPeMetadataReader peMetadataReader,
-        IAppLogger logger)
+        IAppLogger logger,
+        IInstalledDriverUsageReader? usageReader = null)
     {
         _infParser = infParser ?? throw new ArgumentNullException(nameof(infParser));
         _classifier = classifier ?? throw new ArgumentNullException(nameof(classifier));
@@ -40,6 +42,7 @@ public sealed class DriverScanningService : IDriverScanningService
         _offlineRegistryReader = offlineRegistryReader ?? throw new ArgumentNullException(nameof(offlineRegistryReader));
         _peMetadataReader = peMetadataReader ?? throw new ArgumentNullException(nameof(peMetadataReader));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _usageReader = usageReader;
     }
 
     public async Task<DriverScanResult> ScanDriversAsync(
@@ -239,6 +242,25 @@ public sealed class DriverScanningService : IDriverScanningService
                 .OrderBy(p => p.DriverName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(p => p.InfName, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
+
+            // Online only: mark packages that an installed device is actually bound to (offline stays unknown/null).
+            if (isOnline && _usageReader is not null)
+            {
+                try
+                {
+                    deduplicated = DriverUsageAnnotator.Annotate(
+                        deduplicated,
+                        _usageReader.ReadInfNamesInUse(cancellationToken));
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning("Driver usage detection failed: {Message}", ex.Message);
+                }
+            }
 
             stopwatch.Stop();
 

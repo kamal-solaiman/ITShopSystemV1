@@ -1,0 +1,1322 @@
+diff -ruN '--exclude=bin' '--exclude=obj' orig/src/ITShopSystemV1.Core/Models/DriverExtractionRequest.cs p/src/ITShopSystemV1.Core/Models/DriverExtractionRequest.cs
+--- orig/src/ITShopSystemV1.Core/Models/DriverExtractionRequest.cs	2026-12-06 00:46:34.000000000 +0000
++++ p/src/ITShopSystemV1.Core/Models/DriverExtractionRequest.cs	2026-12-06 18:17:32.318526217 +0000
+@@ -16,4 +16,10 @@
+     public bool VerifyExtractedFiles { get; init; } = true;
+     public ExistingDestinationBehavior ExistingBehavior { get; init; } = ExistingDestinationBehavior.FailIfExists;
+     public string? ComputerModelOverride { get; init; }
++
++    /// <summary>
++    /// When true, Microsoft inbox packages (<see cref="DriverPackageInfo.IsInbox"/>) are left out so the backup
++    /// only contains third-party drivers that are actually worth restoring.
++    /// </summary>
++    public bool ExcludeInboxPackages { get; init; }
+ }
+diff -ruN '--exclude=bin' '--exclude=obj' orig/src/ITShopSystemV1.Core/Models/DriverPackageExtractionResult.cs p/src/ITShopSystemV1.Core/Models/DriverPackageExtractionResult.cs
+--- orig/src/ITShopSystemV1.Core/Models/DriverPackageExtractionResult.cs	2026-12-06 00:46:34.000000000 +0000
++++ p/src/ITShopSystemV1.Core/Models/DriverPackageExtractionResult.cs	2026-12-06 18:17:32.318844807 +0000
+@@ -31,5 +31,6 @@
+     public IReadOnlyList<string> AssociatedHardwareIds { get; init; } = Array.Empty<string>();
+     public IReadOnlyList<string> AssociatedDeviceDescriptions { get; init; } = Array.Empty<string>();
+     public IReadOnlyList<ExtractedFileHashInfo> FileHashes { get; init; } = Array.Empty<ExtractedFileHashInfo>();
++    public IReadOnlyList<string> MissingFiles { get; init; } = Array.Empty<string>();
+     public string Message { get; init; } = string.Empty;
+ }
+diff -ruN '--exclude=bin' '--exclude=obj' orig/src/ITShopSystemV1.Infrastructure/Drivers/DriverExtractionService.cs p/src/ITShopSystemV1.Infrastructure/Drivers/DriverExtractionService.cs
+--- orig/src/ITShopSystemV1.Infrastructure/Drivers/DriverExtractionService.cs	2026-12-06 00:46:34.000000000 +0000
++++ p/src/ITShopSystemV1.Infrastructure/Drivers/DriverExtractionService.cs	2026-12-06 23:07:37.551096479 +0000
+@@ -1,5 +1,7 @@
+ using System.Diagnostics;
+ using System.IO;
++using System.Security.Cryptography;
++using System.Text;
+ using ITShopSystemV1.Core.Enums;
+ using ITShopSystemV1.Core.Interfaces;
+ using ITShopSystemV1.Core.Models;
+@@ -12,8 +14,12 @@
+ /// </summary>
+ public sealed class DriverExtractionService : IDriverExtractionService
+ {
+-    private const int CopyBufferSize = 81920;
+-    private const string TempPartSuffix = ".itshop_part";
++    private const int CopyBufferSize = 1024 * 1024;
++    private const string StagingSuffix = ".itshop_tmp";
++    private const string ReplacedSuffix = ".itshop_old";
++    private const string LegacyTempPartSuffix = ".itshop_part";
++    private const string SystemCatRootGuid = "{F750E6C3-38EE-11D1-85E5-00C04FC295EE}";
++    private const int MaxMissingFilesListed = 10;
+ 
+     private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
+     {
+@@ -171,6 +177,16 @@
+ 
+         // 3. Select packages according to mode (All / Selected / ByCategory) and deduplicate at package level
+         var targetPackages = SelectTargetPackages(request);
++        if (request.ExcludeInboxPackages)
++        {
++            var excludedInbox = request.Packages?.Count(p => p.IsInbox) ?? 0;
++            if (excludedInbox > 0)
++            {
++                _logger.Information("Excluded {Count} Microsoft inbox driver package(s) from extraction (third-party drivers only).", excludedInbox);
++                warnings.Add($"{excludedInbox} Microsoft inbox package(s) were excluded (third-party drivers only).");
++            }
++        }
++
+         if (targetPackages.Count == 0)
+         {
+             stopwatch.Stop();
+@@ -304,6 +320,10 @@
+                         succeededCount++;
+                         verifiedCount++;
+                         totalBytesCopied += pkgResult.BytesCopied;
++                        if (pkgResult.MissingFiles.Count > 0)
++                        {
++                            warnings.Add($"{pkg.InfName}: {pkgResult.MissingFiles.Count} file(s) referenced by the INF were not found in the source.");
++                        }
+                         break;
+                     case OperationStatus.VerificationFailed:
+                         incompleteCount++;
+@@ -447,23 +467,38 @@
+     {
+         var pkg = plan.Entry.Package;
+         var destinationDirectory = plan.DestinationDirectory;
++        var stagingDirectory = destinationDirectory + StagingSuffix;
++        var replacedDirectory = destinationDirectory + ReplacedSuffix;
+         var normalizedCategory = DriverBackupCategoryMapper.NormalizeBackupCategory(pkg.Category);
+ 
++        // A DriverStore package is a self-contained folder: copying it does not depend on INF metadata,
++        // so a metadata/parse failure during the scan must not block the extraction itself.
++        var metadataIncomplete = false;
+         if (pkg.Status == DriverPackageStatus.FailedAnalysis)
+         {
+-            return BuildResult(
+-                plan,
+-                normalizedCategory,
+-                pkg.PackageLocation,
+-                OperationStatus.Skipped,
+-                message: string.IsNullOrWhiteSpace(pkg.StatusReason)
+-                    ? "Skipped package that failed analysis during scan."
+-                    : $"Skipped: {pkg.StatusReason}");
++            if (!CanExtractDespiteFailedAnalysis(pkg))
++            {
++                return BuildResult(
++                    plan,
++                    normalizedCategory,
++                    pkg.PackageLocation,
++                    OperationStatus.Skipped,
++                    message: string.IsNullOrWhiteSpace(pkg.StatusReason)
++                        ? "Skipped package that failed analysis during scan."
++                        : $"Skipped: {pkg.StatusReason}");
++            }
++
++            metadataIncomplete = true;
+         }
+ 
++        // Repair the state left behind by a crash/unplug during a previous staged replacement.
++        RecoverInterruptedReplacement(destinationDirectory, stagingDirectory, replacedDirectory);
++
+         if (DirectoryHasExistingContent(destinationDirectory))
+         {
+-            if (existingBehavior == ExistingDestinationBehavior.SkipExisting)
++            // Only skip a destination that really looks like a finished package; a half-copied leftover is re-extracted.
++            if (existingBehavior == ExistingDestinationBehavior.SkipExisting &&
++                IsCompletePackageDirectory(destinationDirectory))
+             {
+                 return BuildResult(
+                     plan,
+@@ -490,6 +525,7 @@
+                 isOnlineTarget,
+                 out var resolvedSourceRoot,
+                 out var sourceFiles,
++                out var missingFiles,
+                 out var resolveError))
+         {
+             return BuildResult(
+@@ -497,7 +533,8 @@
+                 normalizedCategory,
+                 pkg.PackageLocation,
+                 OperationStatus.Failed,
+-                message: resolveError);
++                message: resolveError,
++                missingFiles: missingFiles);
+         }
+ 
+         var expectCatalog = !string.IsNullOrWhiteSpace(pkg.CatalogFile) ||
+@@ -510,7 +547,8 @@
+                 normalizedCategory,
+                 resolvedSourceRoot,
+                 OperationStatus.VerificationFailed,
+-                message: $"Incomplete source package: declared catalog '{pkg.CatalogFile}' is missing.");
++                message: $"Incomplete source package: declared catalog '{pkg.CatalogFile}' is missing.",
++                missingFiles: missingFiles);
+         }
+ 
+         var exactPackageBytes = sourceFiles.Sum(f => f.Length);
+@@ -525,49 +563,38 @@
+                 message: $"Insufficient disk space for package ({FormatBytes(exactPackageBytes)} required, {FormatBytes(freeBytes)} available).");
+         }
+ 
+-        var createdNewPackageDir = !Directory.Exists(destinationDirectory);
+         var expectations = new List<ExtractedFileExpectation>(sourceFiles.Count);
+-        var tempFilesCreated = new List<string>();
+         long bytesCopied = 0;
+ 
+         try
+         {
+-            Directory.CreateDirectory(destinationDirectory);
++            // Everything is written into a staging folder first. The real destination is only touched
++            // (atomically swapped) after the whole package has been copied AND verified, so a failure or
++            // an unplugged USB drive can never leave a half-written / mixed old+new package behind.
++            DeleteDirectoryRobust(stagingDirectory);
++            Directory.CreateDirectory(stagingDirectory);
+ 
+             foreach (var srcFile in sourceFiles)
+             {
+                 cancellationToken.ThrowIfCancellationRequested();
+ 
+-                var destFilePath = Path.Combine(destinationDirectory, srcFile.RelativeDestPath);
+-                var destSubDir = Path.GetDirectoryName(destFilePath);
+-                if (!string.IsNullOrWhiteSpace(destSubDir))
++                var stagedFilePath = Path.Combine(stagingDirectory, srcFile.RelativeDestPath);
++                var stagedSubDir = Path.GetDirectoryName(stagedFilePath);
++                if (!string.IsNullOrWhiteSpace(stagedSubDir))
+                 {
+-                    Directory.CreateDirectory(destSubDir);
++                    Directory.CreateDirectory(stagedSubDir);
+                 }
+ 
+-                var tempPath = destFilePath + TempPartSuffix;
+-                tempFilesCreated.Add(tempPath);
+-
+-                await CopyFileReadOnlySourceAsync(srcFile.FullSourcePath, tempPath, cancellationToken).ConfigureAwait(false);
+-
+-                if (File.Exists(destFilePath))
+-                {
+-                    var attrs = File.GetAttributes(destFilePath);
+-                    if ((attrs & FileAttributes.ReadOnly) != 0)
+-                    {
+-                        File.SetAttributes(destFilePath, attrs & ~FileAttributes.ReadOnly);
+-                    }
+-                }
+-
+-                File.Move(tempPath, destFilePath, overwrite: true);
+-                tempFilesCreated.Remove(tempPath);
++                var sourceSha256 = await CopyFileWithHashAsync(srcFile.FullSourcePath, stagedFilePath, cancellationToken)
++                    .ConfigureAwait(false);
+ 
+                 bytesCopied += srcFile.Length;
+                 expectations.Add(new ExtractedFileExpectation(
+                     srcFile.FullSourcePath,
+-                    destFilePath,
++                    stagedFilePath,
+                     srcFile.RelativeDestPath,
+-                    srcFile.Length));
++                    srcFile.Length,
++                    sourceSha256));
+             }
+ 
+             var verification = await _packageVerifier.VerifyAsync(
+@@ -578,7 +605,7 @@
+ 
+             if (!verification.IsValid)
+             {
+-                CleanupIncompletePackage(destinationDirectory, createdNewPackageDir, tempFilesCreated);
++                DeleteDirectoryRobust(stagingDirectory);
+                 return BuildResult(
+                     plan,
+                     normalizedCategory,
+@@ -591,7 +618,28 @@
+                     verifiedSysCount: verification.VerifiedSysCount,
+                     sha256Verified: verification.Sha256Verified,
+                     fileHashes: verification.FileHashes,
+-                    message: verification.FailureReason);
++                    message: verification.FailureReason,
++                    missingFiles: missingFiles);
++            }
++
++            CommitStagedPackage(stagingDirectory, destinationDirectory, replacedDirectory);
++
++            var message = verifyExtractedFiles
++                ? $"Extracted and verified {expectations.Count} file(s) (SHA-256)."
++                : $"Extracted and verified {expectations.Count} file(s) (Size & Manifest).";
++
++            if (metadataIncomplete)
++            {
++                message += string.IsNullOrWhiteSpace(pkg.StatusReason)
++                    ? " Package metadata could not be fully analyzed during scan."
++                    : $" Package metadata could not be fully analyzed during scan ({pkg.StatusReason}).";
++            }
++
++            if (missingFiles.Count > 0)
++            {
++                message += $" {missingFiles.Count} file(s) referenced by the INF were not found (may belong to other architectures): " +
++                           string.Join(", ", missingFiles.Take(MaxMissingFilesListed)) +
++                           (missingFiles.Count > MaxMissingFilesListed ? ", ..." : string.Empty);
+             }
+ 
+             return BuildResult(
+@@ -606,18 +654,17 @@
+                 verifiedSysCount: verification.VerifiedSysCount,
+                 sha256Verified: verification.Sha256Verified,
+                 fileHashes: verification.FileHashes,
+-                message: verifyExtractedFiles
+-                    ? $"Extracted and verified {expectations.Count} file(s) (SHA-256)."
+-                    : $"Extracted and verified {expectations.Count} file(s) (Size & Manifest).");
++                message: message,
++                missingFiles: missingFiles);
+         }
+         catch (OperationCanceledException)
+         {
+-            CleanupIncompletePackage(destinationDirectory, createdNewPackageDir, tempFilesCreated);
++            DeleteDirectoryRobust(stagingDirectory);
+             throw;
+         }
+         catch (Exception ex)
+         {
+-            CleanupIncompletePackage(destinationDirectory, createdNewPackageDir, tempFilesCreated);
++            DeleteDirectoryRobust(stagingDirectory);
+             _logger.Warning("Failed extracting package {InfName} from {Source}: {Message}", pkg.InfName, resolvedSourceRoot, ex.Message);
+ 
+             return BuildResult(
+@@ -625,7 +672,8 @@
+                 normalizedCategory,
+                 resolvedSourceRoot,
+                 OperationStatus.Failed,
+-                message: ex.Message);
++                message: ex.Message,
++                missingFiles: missingFiles);
+         }
+     }
+ 
+@@ -641,7 +689,8 @@
+         int verifiedSysCount = 0,
+         bool sha256Verified = false,
+         IReadOnlyList<ExtractedFileHashInfo>? fileHashes = null,
+-        string message = "")
++        string message = "",
++        IReadOnlyList<string>? missingFiles = null)
+     {
+         var pkg = plan.Entry.Package;
+         return new DriverPackageExtractionResult
+@@ -670,6 +719,7 @@
+             AssociatedHardwareIds = plan.Entry.MergedHardwareIds,
+             AssociatedDeviceDescriptions = plan.Entry.MergedDeviceDescriptions,
+             FileHashes = fileHashes ?? Array.Empty<ExtractedFileHashInfo>(),
++            MissingFiles = missingFiles ?? Array.Empty<string>(),
+             Message = message
+         };
+     }
+@@ -684,7 +734,7 @@
+         IReadOnlyList<DriverPackageExtractionResult> results)
+     {
+         var manifestPackages = results
+-            .Where(r => r.Status is OperationStatus.Success or OperationStatus.VerificationFailed)
++            .Where(r => r.Status == OperationStatus.Success)
+             .Select(r => new DriverBackupManifestPackage
+             {
+                 PackageId = r.PackageId,
+@@ -801,9 +851,11 @@
+         bool isOnlineTarget,
+         out string resolvedSourceRoot,
+         out List<SourcePackageFile> files,
++        out List<string> missingFiles,
+         out string errorMessage)
+     {
+         files = new List<SourcePackageFile>();
++        missingFiles = new List<string>();
+         resolvedSourceRoot = pkg.PackageLocation;
+         errorMessage = string.Empty;
+ 
+@@ -867,7 +919,9 @@
+                 resolvedSourceRoot,
+                 Path.Combine(sourceWindowsDirectory, "System32", "drivers"),
+                 Path.Combine(sourceWindowsDirectory, "System32"),
+-                Path.Combine(sourceWindowsDirectory, "SysWOW64")
++                Path.Combine(sourceWindowsDirectory, "SysWOW64"),
++                // Catalogs of installed packages live in the system CatRoot, not next to the INF.
++                Path.Combine(sourceWindowsDirectory, "System32", "CatRoot", SystemCatRootGuid)
+             };
+ 
+             if (!string.IsNullOrWhiteSpace(pkg.CatalogFile))
+@@ -880,6 +934,9 @@
+                 }
+             }
+ 
++            var expectedReferenced = 0;
++            var locatedReferenced = 0;
++
+             foreach (var referenced in pkg.IncludedFiles)
+             {
+                 if (string.IsNullOrWhiteSpace(referenced))
+@@ -893,13 +950,30 @@
+                     continue;
+                 }
+ 
++                expectedReferenced++;
++
+                 var foundPath = FindFileInSearchDirs(refName, searchDirs);
+                 if (!string.IsNullOrWhiteSpace(foundPath))
+                 {
+                     files.Add(new SourcePackageFile(foundPath, refName, new FileInfo(foundPath).Length));
++                    locatedReferenced++;
++                }
++                else
++                {
++                    // INF [SourceDisksFiles*] sections list files for every architecture, so a missing name is
++                    // reported (not fatal) unless NOTHING the INF references could be located.
++                    missingFiles.Add(refName);
+                 }
+             }
+ 
++            if (expectedReferenced > 0 && locatedReferenced == 0)
++            {
++                errorMessage =
++                    $"Incomplete source package: none of the {expectedReferenced} file(s) referenced by '{Path.GetFileName(pkg.InfPath)}' " +
++                    "could be located outside DriverStore; refusing to create an INF-only backup.";
++                return false;
++            }
++
+             return true;
+         }
+         catch (Exception ex)
+@@ -928,62 +1002,199 @@
+         return null;
+     }
+ 
+-    private static async Task CopyFileReadOnlySourceAsync(
++    /// <summary>
++    /// Copies a file with a single read of the source, computing its SHA-256 on the fly, and forces the data
++    /// to the physical medium (important for USB drives that may be unplugged right after completion).
++    /// </summary>
++    private static async Task<string> CopyFileWithHashAsync(
+         string sourceFilePath,
+-        string destinationTempPath,
++        string destinationPath,
+         CancellationToken cancellationToken)
+     {
+-        await using var sourceStream = new FileStream(
+-            sourceFilePath,
+-            FileMode.Open,
+-            FileAccess.Read,
+-            FileShare.ReadWrite | FileShare.Delete,
+-            CopyBufferSize,
+-            useAsync: true);
+-
+-        await using var destStream = new FileStream(
+-            destinationTempPath,
+-            FileMode.Create,
+-            FileAccess.Write,
+-            FileShare.None,
+-            CopyBufferSize,
+-            useAsync: true);
++        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
++        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(CopyBufferSize);
++
++        try
++        {
++            await using var sourceStream = new FileStream(
++                sourceFilePath,
++                FileMode.Open,
++                FileAccess.Read,
++                FileShare.ReadWrite | FileShare.Delete,
++                4096,
++                FileOptions.Asynchronous | FileOptions.SequentialScan);
++
++            await using var destStream = new FileStream(
++                destinationPath,
++                FileMode.Create,
++                FileAccess.Write,
++                FileShare.None,
++                4096,
++                FileOptions.Asynchronous);
++
++            int read;
++            while ((read = await sourceStream.ReadAsync(buffer.AsMemory(0, CopyBufferSize), cancellationToken).ConfigureAwait(false)) > 0)
++            {
++                hasher.AppendData(buffer, 0, read);
++                await destStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
++            }
++
++            await destStream.FlushAsync(cancellationToken).ConfigureAwait(false);
++            destStream.Flush(flushToDisk: true);
++
++            return Convert.ToHexString(hasher.GetHashAndReset());
++        }
++        finally
++        {
++            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
++        }
++    }
++
++    private static bool CanExtractDespiteFailedAnalysis(DriverPackageInfo pkg)
++    {
++        if (!string.Equals(pkg.PackageSource, "DriverStore", StringComparison.OrdinalIgnoreCase) ||
++            string.IsNullOrWhiteSpace(pkg.PackageLocation))
++        {
++            return false;
++        }
+ 
+-        await sourceStream.CopyToAsync(destStream, CopyBufferSize, cancellationToken).ConfigureAwait(false);
+-        await destStream.FlushAsync(cancellationToken).ConfigureAwait(false);
++        try
++        {
++            return Directory.Exists(pkg.PackageLocation) &&
++                   Directory.EnumerateFiles(pkg.PackageLocation, "*.inf", SearchOption.AllDirectories).Any();
++        }
++        catch
++        {
++            return false;
++        }
+     }
+ 
+-    private static void CleanupIncompletePackage(
+-        string destinationDirectory,
+-        bool createdNewPackageDir,
+-        List<string> tempFilesCreated)
++    private static bool IsCompletePackageDirectory(string directoryPath)
+     {
+-        foreach (var tempFile in tempFilesCreated)
++        try
+         {
+-            try
++            var hasInf = false;
++            foreach (var file in Directory.EnumerateFiles(directoryPath, "*", SearchOption.AllDirectories))
+             {
+-                if (File.Exists(tempFile))
++                if (file.EndsWith(LegacyTempPartSuffix, StringComparison.OrdinalIgnoreCase) ||
++                    file.EndsWith(StagingSuffix, StringComparison.OrdinalIgnoreCase))
+                 {
+-                    File.Delete(tempFile);
++                    return false;
+                 }
++
++                if (file.EndsWith(".inf", StringComparison.OrdinalIgnoreCase))
++                {
++                    hasInf = true;
++                }
++            }
++
++            return hasInf;
++        }
++        catch
++        {
++            return false;
++        }
++    }
++
++    private static void RecoverInterruptedReplacement(
++        string destinationDirectory,
++        string stagingDirectory,
++        string replacedDirectory)
++    {
++        try
++        {
++            // Crash between "move old aside" and "move new into place": put the previous package back.
++            if (!Directory.Exists(destinationDirectory) && Directory.Exists(replacedDirectory))
++            {
++                Directory.Move(replacedDirectory, destinationDirectory);
+             }
+-            catch
++            else
+             {
+-                // Best-effort temp cleanup.
++                DeleteDirectoryRobust(replacedDirectory);
+             }
++
++            DeleteDirectoryRobust(stagingDirectory);
+         }
++        catch
++        {
++            // Best-effort recovery.
++        }
++    }
+ 
+-        if (createdNewPackageDir && Directory.Exists(destinationDirectory))
++    private static void CommitStagedPackage(
++        string stagingDirectory,
++        string destinationDirectory,
++        string replacedDirectory)
++    {
++        var parent = Path.GetDirectoryName(destinationDirectory);
++        if (!string.IsNullOrWhiteSpace(parent))
+         {
+-            try
++            Directory.CreateDirectory(parent);
++        }
++
++        if (!Directory.Exists(destinationDirectory))
++        {
++            Directory.Move(stagingDirectory, destinationDirectory);
++            return;
++        }
++
++        DeleteDirectoryRobust(replacedDirectory);
++        Directory.Move(destinationDirectory, replacedDirectory);
++
++        try
++        {
++            Directory.Move(stagingDirectory, destinationDirectory);
++        }
++        catch
++        {
++            if (!Directory.Exists(destinationDirectory) && Directory.Exists(replacedDirectory))
+             {
+-                Directory.Delete(destinationDirectory, recursive: true);
++                Directory.Move(replacedDirectory, destinationDirectory);
+             }
+-            catch
++
++            throw;
++        }
++
++        DeleteDirectoryRobust(replacedDirectory);
++    }
++
++    private static void DeleteDirectoryRobust(string path)
++    {
++        try
++        {
++            if (!Directory.Exists(path))
+             {
+-                // Best-effort incomplete package folder cleanup.
++                return;
+             }
++
++            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
++            {
++                try
++                {
++                    var attrs = File.GetAttributes(file);
++                    if ((attrs & FileAttributes.ReadOnly) != 0)
++                    {
++                        File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
++                    }
++                }
++                catch
++                {
++                    // Ignore per-file attribute failures; the recursive delete below reports real problems.
++                }
++            }
++
++            Directory.Delete(path, recursive: true);
+         }
++        catch
++        {
++            // Best-effort cleanup.
++        }
++    }
++
++    private static string ShortHash(string value)
++    {
++        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(value.ToLowerInvariant()));
++        return Convert.ToHexString(bytes, 0, 4).ToLowerInvariant();
+     }
+ 
+     private static IReadOnlyList<DriverPackageInfo> SelectTargetPackages(DriverExtractionRequest request)
+@@ -993,15 +1204,20 @@
+             return Array.Empty<DriverPackageInfo>();
+         }
+ 
++        IEnumerable<DriverPackageInfo> candidates = request.Packages;
++
++        if (request.ExcludeInboxPackages)
++        {
++            candidates = candidates.Where(p => !p.IsInbox);
++        }
++
+         if (request.Mode == DriverExtractionMode.ByCategory && request.CategoryFilter.HasValue)
+         {
+             var targetBucket = DriverBackupCategoryMapper.NormalizeBackupCategory(request.CategoryFilter.Value);
+-            return request.Packages
+-                .Where(p => DriverBackupCategoryMapper.NormalizeBackupCategory(p.Category) == targetBucket)
+-                .ToArray();
++            candidates = candidates.Where(p => DriverBackupCategoryMapper.NormalizeBackupCategory(p.Category) == targetBucket);
+         }
+ 
+-        return request.Packages;
++        return candidates.ToArray();
+     }
+ 
+     private static List<PlannedPackageDestination> PlanDestinations(
+@@ -1030,13 +1246,16 @@
+                         : Path.GetFileNameWithoutExtension(pkg.InfName),
+                     "pkg");
+ 
++                // Suffix derives from the package identity (not iteration order) so the same package
++                // always lands in the same folder across runs and selections.
++                var stableSuffix = ShortHash($"{pkg.PackageLocation}|{pkg.InfPath}|{pkg.Id}");
++                var uniqueDir = $"{candidateDir}_{suffixBase}_{stableSuffix}";
+                 var counter = 2;
+-                string uniqueDir;
+-                do
++                while (!allocatedPaths.Add(uniqueDir))
+                 {
+-                    uniqueDir = $"{candidateDir}_{suffixBase}_{counter}";
++                    uniqueDir = $"{candidateDir}_{suffixBase}_{stableSuffix}_{counter}";
+                     counter++;
+-                } while (!allocatedPaths.Add(uniqueDir));
++                }
+ 
+                 candidateDir = uniqueDir;
+             }
+@@ -1093,7 +1312,13 @@
+             cleaned = $"_{cleaned}";
+         }
+ 
+-        return cleaned.Length > 80 ? cleaned[..80].TrimEnd('.', ' ') : cleaned;
++        if (cleaned.Length > 80)
++        {
++            // Keep a hash of the full name so truncation can never create ambiguous folder names.
++            return $"{cleaned[..64].TrimEnd('.', ' ')}_{ShortHash(cleaned)}";
++        }
++
++        return cleaned;
+     }
+ 
+     private static bool DirectoryHasExistingContent(string directoryPath)
+@@ -1187,7 +1412,11 @@
+                 }
+             }
+ 
+-            if (!string.IsNullOrWhiteSpace(pkg.DriverName) &&
++            // The driver name is only a fallback label for packages that carry no device description;
++            // adding it next to real descriptions would inflate the "associated devices" count.
++            var hasDeviceDescription = pkg.DeviceDescriptions.Any(d => !string.IsNullOrWhiteSpace(d));
++            if (!hasDeviceDescription &&
++                !string.IsNullOrWhiteSpace(pkg.DriverName) &&
+                 !string.Equals(pkg.DriverName, "Unavailable", StringComparison.OrdinalIgnoreCase) &&
+                 _seenDeviceDescriptions.Add(pkg.DriverName))
+             {
+diff -ruN '--exclude=bin' '--exclude=obj' orig/src/ITShopSystemV1.Infrastructure/Drivers/DriverPackageVerifier.cs p/src/ITShopSystemV1.Infrastructure/Drivers/DriverPackageVerifier.cs
+--- orig/src/ITShopSystemV1.Infrastructure/Drivers/DriverPackageVerifier.cs	2026-12-06 00:46:34.000000000 +0000
++++ p/src/ITShopSystemV1.Infrastructure/Drivers/DriverPackageVerifier.cs	2026-12-06 18:17:32.319585926 +0000
+@@ -61,13 +61,22 @@
+                 };
+             }
+ 
++            // When the copy step already hashed the source while reading it (single pass), reuse that value
++            // instead of reading the source again.
++            var precomputedSourceHex = string.IsNullOrWhiteSpace(file.PrecomputedSourceSha256)
++                ? null
++                : file.PrecomputedSourceSha256.Trim().ToUpperInvariant();
++
+             string sha256Hex;
+             if (verifySha256)
+             {
+-                var sourceHash = await ComputeSha256Async(file.SourceFilePath, cancellationToken).ConfigureAwait(false);
+                 var destHash = await ComputeSha256Async(file.DestinationFilePath, cancellationToken).ConfigureAwait(false);
++                var destHex = Convert.ToHexString(destHash);
++
++                var sourceHex = precomputedSourceHex
++                    ?? Convert.ToHexString(await ComputeSha256Async(file.SourceFilePath, cancellationToken).ConfigureAwait(false));
+ 
+-                if (!sourceHash.AsSpan().SequenceEqual(destHash))
++                if (!string.Equals(sourceHex, destHex, StringComparison.OrdinalIgnoreCase))
+                 {
+                     return new PackageVerificationResult
+                     {
+@@ -80,7 +89,11 @@
+                     };
+                 }
+ 
+-                sha256Hex = Convert.ToHexString(destHash);
++                sha256Hex = destHex;
++            }
++            else if (precomputedSourceHex is not null)
++            {
++                sha256Hex = precomputedSourceHex;
+             }
+             else
+             {
+diff -ruN '--exclude=bin' '--exclude=obj' orig/src/ITShopSystemV1.Infrastructure/Drivers/IPackageIntegrityVerifier.cs p/src/ITShopSystemV1.Infrastructure/Drivers/IPackageIntegrityVerifier.cs
+--- orig/src/ITShopSystemV1.Infrastructure/Drivers/IPackageIntegrityVerifier.cs	2026-12-06 00:46:34.000000000 +0000
++++ p/src/ITShopSystemV1.Infrastructure/Drivers/IPackageIntegrityVerifier.cs	2026-12-06 18:17:32.319187435 +0000
+@@ -6,7 +6,8 @@
+     string SourceFilePath,
+     string DestinationFilePath,
+     string RelativePath,
+-    long ExpectedLength);
++    long ExpectedLength,
++    string? PrecomputedSourceSha256 = null);
+ 
+ public sealed record PackageVerificationResult
+ {
+diff -ruN '--exclude=bin' '--exclude=obj' orig/src/ITShopSystemV1.Infrastructure/Drivers/JsonBackupManifestWriter.cs p/src/ITShopSystemV1.Infrastructure/Drivers/JsonBackupManifestWriter.cs
+--- orig/src/ITShopSystemV1.Infrastructure/Drivers/JsonBackupManifestWriter.cs	2026-12-06 01:39:16.000000000 +0000
++++ p/src/ITShopSystemV1.Infrastructure/Drivers/JsonBackupManifestWriter.cs	2026-12-06 18:17:32.319999091 +0000
+@@ -28,7 +28,7 @@
+         Directory.CreateDirectory(infoDir);
+ 
+         var manifestPath = Path.Combine(infoDir, DriverBackupCategoryMapper.ManifestFileName);
+-        var mergedManifest = await MergeWithExistingIfPresentAsync(manifestPath, manifest, cancellationToken).ConfigureAwait(false);
++        var mergedManifest = await MergeWithExistingIfPresentAsync(backupRootDirectory, manifestPath, manifest, cancellationToken).ConfigureAwait(false);
+ 
+         var tempPath = manifestPath + ".itshop_part";
+         await using (var stream = new FileStream(
+@@ -48,6 +48,7 @@
+     }
+ 
+     private static async Task<DriverBackupManifest> MergeWithExistingIfPresentAsync(
++        string backupRootDirectory,
+         string manifestPath,
+         DriverBackupManifest current,
+         CancellationToken cancellationToken)
+@@ -77,18 +78,27 @@
+                 return current;
+             }
+ 
+-            var mergedById = new Dictionary<string, DriverBackupManifestPackage>(StringComparer.OrdinalIgnoreCase);
++            // Identity = the package folder inside the backup. PackageId is derived from the *source* INF path
++            // (including its drive letter, which changes between sessions/WinPE), so it cannot be the merge key.
++            var mergedByKey = new Dictionary<string, DriverBackupManifestPackage>(StringComparer.OrdinalIgnoreCase);
+             foreach (var prev in existing.Packages)
+             {
+-                mergedById[prev.PackageId] = prev;
++                // Drop stale entries whose package folder no longer exists in the backup.
++                if (!string.IsNullOrWhiteSpace(prev.PackageDirectory) &&
++                    !Directory.Exists(Path.Combine(backupRootDirectory, prev.PackageDirectory)))
++                {
++                    continue;
++                }
++
++                mergedByKey[BuildMergeKey(prev)] = prev;
+             }
+ 
+             foreach (var updated in current.Packages)
+             {
+-                mergedById[updated.PackageId] = updated;
++                mergedByKey[BuildMergeKey(updated)] = updated;
+             }
+ 
+-            var mergedPackages = mergedById.Values
++            var mergedPackages = mergedByKey.Values
+                 .OrderBy(p => p.CategoryFolder, StringComparer.OrdinalIgnoreCase)
+                 .ThenBy(p => p.OriginalInf, StringComparer.OrdinalIgnoreCase)
+                 .ToArray();
+@@ -117,7 +127,34 @@
+         }
+         catch
+         {
++            // Never silently destroy an unreadable manifest: keep a copy before it gets replaced.
++            TryBackupUnreadableManifest(manifestPath);
+             return current;
+         }
+     }
++
++    private static string BuildMergeKey(DriverBackupManifestPackage package)
++    {
++        var directory = (package.PackageDirectory ?? string.Empty)
++            .Replace('/', '\\')
++            .Trim()
++            .TrimEnd('\\');
++
++        return !string.IsNullOrWhiteSpace(directory)
++            ? $"dir:{directory}"
++            : $"id:{package.PackageId}";
++    }
++
++    private static void TryBackupUnreadableManifest(string manifestPath)
++    {
++        try
++        {
++            var backupPath = $"{manifestPath}.corrupt-{DateTime.UtcNow:yyyyMMddHHmmss}.bak";
++            File.Copy(manifestPath, backupPath, overwrite: false);
++        }
++        catch
++        {
++            // Best effort only.
++        }
++    }
+ }
+diff -ruN '--exclude=bin' '--exclude=obj' orig/src/ITShopSystemV1.Modules.Drivers/ViewModels/DriversWorkspaceViewModel.cs p/src/ITShopSystemV1.Modules.Drivers/ViewModels/DriversWorkspaceViewModel.cs
+--- orig/src/ITShopSystemV1.Modules.Drivers/ViewModels/DriversWorkspaceViewModel.cs	2026-12-06 01:39:16.000000000 +0000
++++ p/src/ITShopSystemV1.Modules.Drivers/ViewModels/DriversWorkspaceViewModel.cs	2026-12-06 18:17:32.322081538 +0000
+@@ -80,6 +80,7 @@
+     private string _destinationFolder;
+     private bool _preservePackageStructure = true;
+     private bool _verifyExtractedFiles = true;
++    private bool _includeInboxDrivers;
+     private bool _openFolderOnCompletion;
+     private DriverCategory _selectedExtractionCategory = DriverCategory.Display;
+     private int _extractionTotalCount;
+@@ -699,6 +700,16 @@
+         set => SetProperty(ref _verifyExtractedFiles, value);
+     }
+ 
++    /// <summary>
++    /// When false (default) Microsoft inbox packages are excluded from extraction so the backup contains only
++    /// third-party drivers.
++    /// </summary>
++    public bool IncludeInboxDrivers
++    {
++        get => _includeInboxDrivers;
++        set => SetProperty(ref _includeInboxDrivers, value);
++    }
++
+     public bool OpenFolderOnCompletion
+     {
+         get => _openFolderOnCompletion;
+@@ -1425,7 +1436,8 @@
+             DestinationRoot = DestinationFolder,
+             PreservePackageStructure = PreservePackageStructure,
+             VerifyExtractedFiles = VerifyExtractedFiles,
+-            ExistingBehavior = ExistingDestinationBehavior.FailIfExists
++            ExistingBehavior = ExistingDestinationBehavior.FailIfExists,
++            ExcludeInboxPackages = !IncludeInboxDrivers
+         };
+ 
+         var existingConflicts = _driverExtractionService.DetectExistingConflicts(initialRequest);
+diff -ruN '--exclude=bin' '--exclude=obj' orig/src/ITShopSystemV1.Modules.Drivers/Views/DriversWorkspaceView.xaml p/src/ITShopSystemV1.Modules.Drivers/Views/DriversWorkspaceView.xaml
+--- orig/src/ITShopSystemV1.Modules.Drivers/Views/DriversWorkspaceView.xaml	2026-12-06 01:39:16.000000000 +0000
++++ p/src/ITShopSystemV1.Modules.Drivers/Views/DriversWorkspaceView.xaml	2026-12-06 18:17:32.322713371 +0000
+@@ -1459,6 +1459,11 @@
+                                           HorizontalAlignment="Left"
+                                           IsChecked="{Binding VerifyExtractedFiles, Mode=TwoWay}"
+                                           Margin="0,0,0,8" />
++                                <CheckBox Content="Include Microsoft inbox drivers (not recommended - larger, slower backup)"
++                                          Style="{StaticResource DriversCheckBoxStyle}"
++                                          HorizontalAlignment="Left"
++                                          IsChecked="{Binding IncludeInboxDrivers, Mode=TwoWay}"
++                                          Margin="0,0,0,8" />
+                                 <CheckBox Content="Open destination folder after completion"
+                                           Style="{StaticResource DriversCheckBoxStyle}"
+                                           HorizontalAlignment="Left"
+diff -ruN '--exclude=bin' '--exclude=obj' orig/tests/ITShopSystemV1.Drivers.Tests/DriverExtractionServiceTests.cs p/tests/ITShopSystemV1.Drivers.Tests/DriverExtractionServiceTests.cs
+--- orig/tests/ITShopSystemV1.Drivers.Tests/DriverExtractionServiceTests.cs	2026-12-06 01:39:16.000000000 +0000
++++ p/tests/ITShopSystemV1.Drivers.Tests/DriverExtractionServiceTests.cs	2026-12-06 23:07:37.551740873 +0000
+@@ -625,6 +625,381 @@
+         Assert.True(File.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "16 - Other", "mystery.inf_amd64_9999", "mystery.sys")));
+     }
+ 
++    // ---- Fix 5: inbox packages are excluded when requested ----
++    [Fact]
++    public async Task ExtractDriversAsync_ExcludeInboxPackages_SkipsInboxAndReportsWarning()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("InboxWin");
++        var destDir = Path.Combine(_rootDir, "ExportInbox");
++        var service = CreateService();
++
++        var result = await service.ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0] with { IsInbox = true }, packages[1]],
++            Mode = DriverExtractionMode.All,
++            DestinationRoot = destDir,
++            ExcludeInboxPackages = true
++        });
++
++        Assert.Equal(OperationStatus.Success, result.Status);
++        Assert.Equal(1, result.SucceededCount);
++        Assert.False(Directory.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "01 - Display", "nv_dispwi.inf_amd64_1111")));
++        Assert.True(Directory.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "02 - Net", "netwtw08.inf_amd64_2222")));
++        Assert.Contains(result.Warnings, w => w.Contains("inbox", StringComparison.OrdinalIgnoreCase));
++    }
++
++    // ---- Fix 4: a metadata/parse failure must not block copying a healthy DriverStore folder ----
++    [Fact]
++    public async Task ExtractDriversAsync_FailedAnalysisDriverStorePackage_StillExtractsFolder()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("FailedAnalysisWin");
++        var destDir = Path.Combine(_rootDir, "ExportFailedAnalysis");
++        var service = CreateService();
++
++        var result = await service.ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0] with { Status = DriverPackageStatus.FailedAnalysis, StatusReason = "INF parse error" }],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = destDir
++        });
++
++        Assert.Equal(OperationStatus.Success, result.Status);
++        var pkgResult = Assert.Single(result.PackageResults);
++        Assert.Contains("metadata", pkgResult.Message, StringComparison.OrdinalIgnoreCase);
++        Assert.True(File.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "01 - Display", "nv_dispwi.inf_amd64_1111", "nvlddmkm.sys")));
++    }
++
++    [Fact]
++    public async Task ExtractDriversAsync_FailedAnalysisWithoutInf_IsStillSkipped()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("FailedNoInfWin");
++        var emptyDir = Path.Combine(winDir, "System32", "DriverStore", "FileRepository", "noinf.inf_amd64_0000");
++        Directory.CreateDirectory(emptyDir);
++        File.WriteAllBytes(Path.Combine(emptyDir, "only.sys"), [1]);
++
++        var result = await CreateService().ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages =
++            [
++                packages[0] with
++                {
++                    Id = "noinf",
++                    InfPath = string.Empty,
++                    PackageLocation = emptyDir,
++                    Status = DriverPackageStatus.FailedAnalysis,
++                    StatusReason = "Package folder contains no .inf setup file."
++                }
++            ],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = Path.Combine(_rootDir, "ExportFailedNoInf")
++        });
++
++        Assert.Equal(OperationStatus.Skipped, result.Status);
++        Assert.Equal(1, result.SkippedCount);
++    }
++
++    // ---- Fix 2: overwrite swaps whole folders (no stale files, no leftovers) ----
++    [Fact]
++    public async Task ExtractDriversAsync_Overwrite_RemovesStaleFilesAndLeavesNoStagingFolders()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("OverwriteCleanWin");
++        var destDir = Path.Combine(_rootDir, "ExportOverwriteClean");
++        var categoryDir = Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "01 - Display");
++        var existingPkgDir = Path.Combine(categoryDir, "nv_dispwi.inf_amd64_1111");
++        Directory.CreateDirectory(existingPkgDir);
++        File.WriteAllText(Path.Combine(existingPkgDir, "stale_from_old_version.sys"), "STALE");
++
++        var result = await CreateService().ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0]],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = destDir,
++            ExistingBehavior = ExistingDestinationBehavior.OverwriteExisting
++        });
++
++        Assert.Equal(OperationStatus.Success, result.Status);
++        Assert.False(File.Exists(Path.Combine(existingPkgDir, "stale_from_old_version.sys")));
++        Assert.True(File.Exists(Path.Combine(existingPkgDir, "nvlddmkm.sys")));
++        Assert.Empty(Directory.EnumerateDirectories(categoryDir, "*.itshop_tmp"));
++        Assert.Empty(Directory.EnumerateDirectories(categoryDir, "*.itshop_old"));
++    }
++
++    [Fact]
++    public async Task ExtractDriversAsync_SkipExisting_ReextractsHalfCopiedDestination()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("HalfCopiedWin");
++        var destDir = Path.Combine(_rootDir, "ExportHalfCopied");
++        var existingPkgDir = Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "01 - Display", "nv_dispwi.inf_amd64_1111");
++        Directory.CreateDirectory(existingPkgDir);
++        // Typical leftover of an interrupted copy: only a temp part file, no INF.
++        File.WriteAllText(Path.Combine(existingPkgDir, "nvlddmkm.sys.itshop_part"), "PARTIAL");
++
++        var result = await CreateService().ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0]],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = destDir,
++            ExistingBehavior = ExistingDestinationBehavior.SkipExisting
++        });
++
++        Assert.Equal(OperationStatus.Success, result.Status);
++        Assert.True(File.Exists(Path.Combine(existingPkgDir, "nv_dispwi.inf")));
++        Assert.False(File.Exists(Path.Combine(existingPkgDir, "nvlddmkm.sys.itshop_part")));
++    }
++
++    [Fact]
++    public async Task ExtractDriversAsync_InterruptedReplacement_RestoresPreviousPackage()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("RecoverWin");
++        var destDir = Path.Combine(_rootDir, "ExportRecover");
++        var categoryDir = Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "01 - Display");
++        var finalDir = Path.Combine(categoryDir, "nv_dispwi.inf_amd64_1111");
++        // Simulated crash: the old package was moved aside but the new one never reached its place.
++        var replacedDir = finalDir + ".itshop_old";
++        Directory.CreateDirectory(replacedDir);
++        File.WriteAllText(Path.Combine(replacedDir, "nv_dispwi.inf"), "PREVIOUS_GOOD_PACKAGE");
++
++        var result = await CreateService().ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0]],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = destDir,
++            ExistingBehavior = ExistingDestinationBehavior.SkipExisting
++        });
++
++        // The previous package is recovered first, looks complete (has an INF) and is therefore skipped untouched.
++        Assert.Equal(OperationStatus.Skipped, result.Status);
++        Assert.Equal("PREVIOUS_GOOD_PACKAGE", File.ReadAllText(Path.Combine(finalDir, "nv_dispwi.inf")));
++        Assert.False(Directory.Exists(replacedDir));
++    }
++
++    // ---- Fix 3: manifest consistency ----
++    private static DriverBackupManifest ReadManifest(string manifestPath) =>
++        JsonSerializer.Deserialize<DriverBackupManifest>(
++            File.ReadAllText(manifestPath),
++            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
++
++    [Fact]
++    public async Task ExtractDriversAsync_VerificationFailedPackage_IsNotListedInManifestOrLeftOnDisk()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("ManifestFailWin");
++        var badDir = Path.Combine(winDir, "System32", "DriverStore", "FileRepository", "bad.inf_amd64_4444");
++        Directory.CreateDirectory(badDir);
++        File.WriteAllText(Path.Combine(badDir, "bad.inf"), "[Version]\nClass=Net\nCatalogFile=missing.cat", Encoding.UTF8);
++        File.WriteAllBytes(Path.Combine(badDir, "bad.sys"), [1, 2, 3]);
++
++        var badPkg = packages[1] with
++        {
++            Id = "bad-1",
++            InfName = "bad.inf",
++            OriginalInfName = "bad.inf",
++            PublishedInfName = "oem9.inf",
++            InfPath = Path.Combine(badDir, "bad.inf"),
++            PackageLocation = badDir,
++            CatalogFile = "missing.cat"
++        };
++
++        var destDir = Path.Combine(_rootDir, "ExportManifestFail");
++        var result = await CreateService().ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0], badPkg],
++            Mode = DriverExtractionMode.All,
++            DestinationRoot = destDir
++        });
++
++        Assert.Equal(OperationStatus.PartialSuccess, result.Status);
++        var manifest = ReadManifest(result.ManifestPath);
++        Assert.Single(manifest.Packages);
++        Assert.Equal("01 - Display", manifest.Packages[0].CategoryFolder);
++        Assert.False(Directory.Exists(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "02 - Net", "bad.inf_amd64_4444")));
++    }
++
++    [Fact]
++    public async Task ExtractDriversAsync_SamePackageWithDifferentSourceId_DoesNotDuplicateManifestEntry()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("StableIdWin");
++        var destDir = Path.Combine(_rootDir, "ExportStableId");
++        var service = CreateService();
++
++        await service.ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0]],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = destDir
++        });
++
++        // Same package seen from another session (e.g. a different drive letter => different Id).
++        var second = await service.ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0] with { Id = "d:\\windows\\other-session-id" }],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = destDir,
++            ExistingBehavior = ExistingDestinationBehavior.OverwriteExisting
++        });
++
++        Assert.Equal(OperationStatus.Success, second.Status);
++        Assert.Single(ReadManifest(second.ManifestPath).Packages);
++    }
++
++    [Fact]
++    public async Task ExtractDriversAsync_ManifestMerge_DropsEntriesWhosePackageFolderWasDeleted()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("PruneWin");
++        var destDir = Path.Combine(_rootDir, "ExportPrune");
++        var service = CreateService();
++
++        await service.ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0], packages[1]],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = destDir
++        });
++
++        Directory.Delete(Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "02 - Net", "netwtw08.inf_amd64_2222"), recursive: true);
++
++        var second = await service.ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0]],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = destDir,
++            ExistingBehavior = ExistingDestinationBehavior.OverwriteExisting
++        });
++
++        var manifest = ReadManifest(second.ManifestPath);
++        Assert.Single(manifest.Packages);
++        Assert.Equal("01 - Display", manifest.Packages[0].CategoryFolder);
++    }
++
++    [Fact]
++    public async Task ExtractDriversAsync_UnreadableExistingManifest_IsBackedUpBeforeBeingReplaced()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("CorruptManifestWin");
++        var destDir = Path.Combine(_rootDir, "ExportCorruptManifest");
++        var infoDir = Path.Combine(destDir, "ASUS_ROG_STRIX_G15", "Backup_Info");
++        Directory.CreateDirectory(infoDir);
++        File.WriteAllText(Path.Combine(infoDir, "Manifest.json"), "{ this is not valid json");
++
++        var result = await CreateService().ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0]],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = destDir
++        });
++
++        Assert.Equal(OperationStatus.Success, result.Status);
++        Assert.Single(Directory.EnumerateFiles(infoDir, "Manifest.json.corrupt-*.bak"));
++        Assert.Single(ReadManifest(result.ManifestPath).Packages);
++    }
++
++    // ---- Fix 1: standalone INF packages ----
++    private DriverPackageInfo CreateStandaloneInfPackage(string winDir, string infName, params string[] includedFiles)
++    {
++        var infDir = Path.Combine(winDir, "INF");
++        Directory.CreateDirectory(infDir);
++        var infPath = Path.Combine(infDir, infName);
++        File.WriteAllText(infPath, "[Version]\nClass=Net", Encoding.UTF8);
++
++        return new DriverPackageInfo
++        {
++            Id = $"standalone-{infName}",
++            DriverName = "Standalone Driver",
++            InfName = infName,
++            OriginalInfName = infName,
++            PublishedInfName = infName,
++            Category = DriverPackageCategory.Network,
++            InfPath = infPath,
++            PackageSource = "Windows INF",
++            PackageLocation = infDir,
++            IncludedFiles = includedFiles,
++            Status = DriverPackageStatus.Analyzed
++        };
++    }
++
++    [Fact]
++    public async Task ExtractDriversAsync_StandaloneInfWhereNothingReferencedIsFound_FailsInsteadOfBackingUpInfOnly()
++    {
++        var (winDir, _) = CreateSampleWindowsWithDrivers("StandaloneNoneWin");
++        var pkg = CreateStandaloneInfPackage(winDir, "oem77.inf", "oem77.inf", "ghost.sys", "ghost2.dll");
++
++        var result = await CreateService().ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [pkg],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = Path.Combine(_rootDir, "ExportStandaloneNone")
++        });
++
++        Assert.Equal(OperationStatus.Failed, result.Status);
++        Assert.Contains("none of", result.PackageResults[0].Message, StringComparison.OrdinalIgnoreCase);
++    }
++
++    [Fact]
++    public async Task ExtractDriversAsync_StandaloneInfWithSomeMissingFiles_SucceedsButReportsMissingFiles()
++    {
++        var (winDir, _) = CreateSampleWindowsWithDrivers("StandalonePartialWin");
++        File.WriteAllBytes(Path.Combine(winDir, "System32", "drivers", "real.sys"), [1, 2, 3]);
++        var pkg = CreateStandaloneInfPackage(winDir, "oem78.inf", "oem78.inf", "real.sys", "ghost.sys");
++
++        var result = await CreateService().ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [pkg],
++            Mode = DriverExtractionMode.Selected,
++            DestinationRoot = Path.Combine(_rootDir, "ExportStandalonePartial")
++        });
++
++        Assert.Equal(OperationStatus.Success, result.Status);
++        var pkgResult = Assert.Single(result.PackageResults);
++        Assert.Equal("ghost.sys", Assert.Single(pkgResult.MissingFiles));
++        Assert.Contains(result.Warnings, w => w.Contains("not found", StringComparison.OrdinalIgnoreCase));
++    }
++
++    // ---- Fix 8: collision suffix is a stable identity hash, not an order-dependent counter ----
++    [Fact]
++    public async Task ExtractDriversAsync_FolderNameCollision_UsesIdentityHashSuffixInsteadOfCounter()
++    {
++        var (winDir, packages) = CreateSampleWindowsWithDrivers("CollisionWin");
++        var twinDir = Path.Combine(_rootDir, "OtherStore", "nv_dispwi.inf_amd64_1111");
++        Directory.CreateDirectory(twinDir);
++        File.WriteAllText(Path.Combine(twinDir, "nv_dispwi.inf"), "[Version]\nClass=Display", Encoding.UTF8);
++        File.WriteAllBytes(Path.Combine(twinDir, "twin.sys"), [9, 9]);
++
++        // A different source package that maps to the same destination folder name as packages[0].
++        var twin = packages[0] with
++        {
++            Id = "disp-twin",
++            InfPath = Path.Combine(twinDir, "nv_dispwi.inf"),
++            PackageLocation = twinDir,
++            CatalogFile = string.Empty
++        };
++
++        var result = await CreateService().ExtractDriversAsync(new DriverExtractionRequest
++        {
++            TargetWindows = BuildTarget(winDir, isOnline: true),
++            Packages = [packages[0], twin],
++            Mode = DriverExtractionMode.All,
++            DestinationRoot = Path.Combine(_rootDir, "ExportCollision")
++        });
++
++        Assert.Equal(OperationStatus.Success, result.Status);
++        var folders = result.PackageResults.Select(r => Path.GetFileName(r.DestinationPath)).ToArray();
++        Assert.Equal(2, folders.Distinct(StringComparer.OrdinalIgnoreCase).Count());
++        Assert.Contains("nv_dispwi.inf_amd64_1111", folders);
++        Assert.Matches(@"^nv_dispwi\.inf_amd64_1111_oem1_[0-9a-f]{8}$", folders.Single(f => f != "nv_dispwi.inf_amd64_1111"));
++    }
++
+     private static string SnapshotDirectory(string dir)
+     {
+         var entries = Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+diff -ruN '--exclude=bin' '--exclude=obj' orig/tests/ITShopSystemV1.Drivers.Tests/DriverPackageVerifierTests.cs p/tests/ITShopSystemV1.Drivers.Tests/DriverPackageVerifierTests.cs
+--- orig/tests/ITShopSystemV1.Drivers.Tests/DriverPackageVerifierTests.cs	2026-12-06 00:46:34.000000000 +0000
++++ p/tests/ITShopSystemV1.Drivers.Tests/DriverPackageVerifierTests.cs	2026-12-06 18:19:03.176292122 +0000
+@@ -103,4 +103,50 @@
+         Assert.False(result.IsValid);
+         Assert.False(result.VerifiedCatPresent);
+     }
++
++    [Fact]
++    public async Task VerifyAsync_PrecomputedSourceHashMatchingDestination_SucceedsWithoutRereadingSource()
++    {
++        var srcDir = Path.Combine(_rootDir, "src-pre");
++        var dstDir = Path.Combine(_rootDir, "dst-pre");
++        Directory.CreateDirectory(srcDir);
++        Directory.CreateDirectory(dstDir);
++
++        var bytes = new byte[] { 1, 2, 3, 4 };
++        var srcInf = Path.Combine(srcDir, "test.inf");
++        var dstInf = Path.Combine(dstDir, "test.inf");
++        File.WriteAllBytes(dstInf, bytes);
++        // Source file intentionally absent: the precomputed hash must be trusted instead of re-reading it.
++        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
++
++        var result = await _verifier.VerifyAsync(
++            [new ExtractedFileExpectation(srcInf, dstInf, "test.inf", bytes.Length, hash)],
++            expectCatalogFile: false,
++            verifySha256: true);
++
++        Assert.True(result.IsValid);
++        Assert.Equal(hash, result.FileHashes[0].Sha256);
++    }
++
++    [Fact]
++    public async Task VerifyAsync_PrecomputedSourceHashDiffersFromDestination_FailsVerification()
++    {
++        var srcDir = Path.Combine(_rootDir, "src-pre2");
++        var dstDir = Path.Combine(_rootDir, "dst-pre2");
++        Directory.CreateDirectory(srcDir);
++        Directory.CreateDirectory(dstDir);
++
++        var srcInf = Path.Combine(srcDir, "test.inf");
++        var dstInf = Path.Combine(dstDir, "test.inf");
++        File.WriteAllBytes(dstInf, [1, 2, 3, 9]);
++        var wrongHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(new byte[] { 1, 2, 3, 4 }));
++
++        var result = await _verifier.VerifyAsync(
++            [new ExtractedFileExpectation(srcInf, dstInf, "test.inf", 4, wrongHash)],
++            expectCatalogFile: false,
++            verifySha256: true);
++
++        Assert.False(result.IsValid);
++        Assert.Contains("SHA-256", result.FailureReason);
++    }
+ }

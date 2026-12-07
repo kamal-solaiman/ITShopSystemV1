@@ -1459,6 +1459,21 @@
                                           HorizontalAlignment="Left"
                                           IsChecked="{Binding VerifyExtractedFiles, Mode=TwoWay}"
                                           Margin="0,0,0,8" />
+                                <CheckBox Content="Include Microsoft inbox drivers (not recommended - larger, slower backup)"
+                                          Style="{StaticResource DriversCheckBoxStyle}"
+                                          HorizontalAlignment="Left"
+                                          IsChecked="{Binding IncludeInboxDrivers, Mode=TwoWay}"
+                                          Margin="0,0,0,8" />
+                                <CheckBox Content="Keep only the latest version of each driver (All / By Category; on this PC, drivers bound to installed devices are always kept; offline Windows cannot be checked)"
+                                          Style="{StaticResource DriversCheckBoxStyle}"
+                                          HorizontalAlignment="Left"
+                                          IsChecked="{Binding KeepLatestVersionOnly, Mode=TwoWay}"
+                                          Margin="0,0,0,8" />
+                                <CheckBox Content="Active drivers only (All / By Category; this PC only: drivers bound to devices that are or were connected; offline Windows keeps everything)"
+                                          Style="{StaticResource DriversCheckBoxStyle}"
+                                          HorizontalAlignment="Left"
+                                          IsChecked="{Binding ActiveDriversOnly, Mode=TwoWay}"
+                                          Margin="0,0,0,8" />
                                 <CheckBox Content="Open destination folder after completion"
                                           Style="{StaticResource DriversCheckBoxStyle}"
                                           HorizontalAlignment="Left"

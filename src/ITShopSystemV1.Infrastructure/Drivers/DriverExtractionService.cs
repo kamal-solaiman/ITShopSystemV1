@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using ITShopSystemV1.Core.Enums;
 using ITShopSystemV1.Core.Interfaces;
 using ITShopSystemV1.Core.Models;
@@ -12,8 +14,17 @@ namespace ITShopSystemV1.Infrastructure.Drivers;
 /// </summary>
 public sealed class DriverExtractionService : IDriverExtractionService
 {
-    private const int CopyBufferSize = 81920;
-    private const string TempPartSuffix = ".itshop_part";
+    private const int CopyBufferSize = 1024 * 1024;
+    private const string StagingSuffix = ".itshop_tmp";
+    private const string ReplacedSuffix = ".itshop_old";
+    private const string LegacyTempPartSuffix = ".itshop_part";
+    private const string SystemCatRootGuid = "{F750E6C3-38EE-11D1-85E5-00C04FC295EE}";
+    private const int MaxMissingFilesListed = 10;
+    private const int MaxSafePathLength = 259;
+    private const double CopyPhaseProgressShare = 0.95; // the rest of the package's progress is the verification step
+    private static readonly TimeSpan ByteProgressInterval = TimeSpan.FromMilliseconds(200);
+    private const int ManifestCheckpointPackageInterval = 5;
+    private static readonly TimeSpan ManifestCheckpointTimeInterval = TimeSpan.FromSeconds(15);
 
     private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -170,7 +181,43 @@ public sealed class DriverExtractionService : IDriverExtractionService
         }
 
         // 3. Select packages according to mode (All / Selected / ByCategory) and deduplicate at package level
-        var targetPackages = SelectTargetPackages(request);
+        var targetPackages = SelectTargetPackagesCore(request, out var selection);
+        if (selection.SkippedInactive > 0)
+        {
+            _logger.Information("Skipped {Count} package(s) not bound to any installed device (active drivers only).", selection.SkippedInactive);
+            warnings.Add($"{selection.SkippedInactive} driver package(s) not bound to any installed device were skipped (active drivers only).");
+        }
+
+        if (selection.KeptWithUnknownUsage > 0)
+        {
+            warnings.Add(
+                $"Driver usage could not be determined for {selection.KeptWithUnknownUsage} package(s) " +
+                "(offline Windows), so they were kept.");
+        }
+
+        if (selection.SkippedOlderVersions > 0)
+        {
+            _logger.Information("Skipped {Count} older driver version(s) (latest version only).", selection.SkippedOlderVersions);
+            warnings.Add($"{selection.SkippedOlderVersions} older driver version(s) were skipped (keeping the latest version of each driver).");
+        }
+
+        if (selection.SkippedUnverifiedUsage > 0)
+        {
+            warnings.Add(
+                $"{selection.SkippedUnverifiedUsage} skipped older version(s) could not be checked against installed devices " +
+                "(offline Windows), so a version that is actually active may have been left out.");
+        }
+
+        if (request.ExcludeInboxPackages)
+        {
+            var excludedInbox = request.Packages?.Count(p => p.IsInbox) ?? 0;
+            if (excludedInbox > 0)
+            {
+                _logger.Information("Excluded {Count} Microsoft inbox driver package(s) from extraction (third-party drivers only).", excludedInbox);
+                warnings.Add($"{excludedInbox} Microsoft inbox package(s) were excluded (third-party drivers only).");
+            }
+        }
+
         if (targetPackages.Count == 0)
         {
             stopwatch.Stop();
@@ -196,7 +243,14 @@ public sealed class DriverExtractionService : IDriverExtractionService
 
         // 4. Pre-flight disk space check before creating folders or copying files
         var estimatedRequiredBytes = uniquePackages.Sum(p => Math.Max(0L, p.Package.SizeBytes));
-        if (_diskSpaceProvider.TryGetAvailableFreeSpace(fullDestRoot, out var availableBytes) &&
+        var freeSpaceKnown = _diskSpaceProvider.TryGetAvailableFreeSpace(fullDestRoot, out var availableBytes);
+        if (!freeSpaceKnown)
+        {
+            // Network shares and some mount points cannot be queried: say so instead of silently skipping the check.
+            warnings.Add("Free space on the destination could not be determined; the disk-space check was skipped.");
+        }
+
+        if (freeSpaceKnown &&
             estimatedRequiredBytes > 0 &&
             availableBytes < estimatedRequiredBytes)
         {
@@ -257,6 +311,9 @@ public sealed class DriverExtractionService : IDriverExtractionService
         var skippedCount = 0;
         long totalBytesCopied = 0;
         var wasCancelled = false;
+        var checkpointManifestPath = string.Empty;
+        var successesSinceCheckpoint = 0;
+        var checkpointClock = Stopwatch.StartNew();
 
         _logger.Information(
             "Starting organized driver extraction ({Mode}, {TargetMode}, Model={ComputerModel}): {UniqueCount} unique package(s) ({Deduped} duplicates avoided) -> {BackupRoot}",
@@ -288,12 +345,28 @@ public sealed class DriverExtractionService : IDriverExtractionService
                     Message = $"Extracting {pkg.DriverName} [{plan.CategoryFolder}] ({i + 1}/{plannedPackages.Count})..."
                 });
 
+                var packageIndex = i;
+                Action<double, string>? onPackageProgress = progress is null
+                    ? null
+                    : (fraction, detail) => progress.Report(new DriverExtractionProgress
+                    {
+                        Percentage = (packageIndex + Math.Clamp(fraction, 0.0, 1.0)) / plannedPackages.Count * 100.0,
+                        CurrentPackageName = pkg.DriverName,
+                        ProcessedCount = packageIndex,
+                        TotalCount = plannedPackages.Count,
+                        SucceededCount = succeededCount,
+                        FailedCount = failedCount,
+                        SkippedCount = skippedCount,
+                        Message = $"Extracting {pkg.DriverName} [{plan.CategoryFolder}] ({packageIndex + 1}/{plannedPackages.Count}): {detail}"
+                    });
+
                 var pkgResult = await ExtractSinglePackageAsync(
                     plan,
                     fullSourceWinDir,
                     isOnlineTarget,
                     request.VerifyExtractedFiles,
                     request.ExistingBehavior,
+                    onPackageProgress,
                     cancellationToken).ConfigureAwait(false);
 
                 results.Add(pkgResult);
@@ -304,6 +377,18 @@ public sealed class DriverExtractionService : IDriverExtractionService
                         succeededCount++;
                         verifiedCount++;
                         totalBytesCopied += pkgResult.BytesCopied;
+                        if (pkgResult.LongPathCount > 0)
+                        {
+                            warnings.Add(
+                                $"{pkg.InfName}: {pkgResult.LongPathCount} file path(s) exceed {MaxSafePathLength} characters " +
+                                $"(longest {pkgResult.MaxDestinationPathLength}); Explorer and some tools may not open them. " +
+                                "Use a shorter destination path.");
+                        }
+
+                        if (pkgResult.MissingFiles.Count > 0)
+                        {
+                            warnings.Add($"{pkg.InfName}: {pkgResult.MissingFiles.Count} file(s) referenced by the INF were not found in the source.");
+                        }
                         break;
                     case OperationStatus.VerificationFailed:
                         incompleteCount++;
@@ -319,6 +404,33 @@ public sealed class DriverExtractionService : IDriverExtractionService
                         errors.Add($"{pkg.DriverName} ({pkg.InfName}): {pkgResult.Message}");
                         break;
                 }
+
+                // Incremental manifest: record finished packages while the run is still going, so a crash,
+                // power loss or unplugged USB drive never leaves extracted packages without a record.
+                if (pkgResult.Status == OperationStatus.Success)
+                {
+                    successesSinceCheckpoint++;
+                    if (string.IsNullOrEmpty(checkpointManifestPath) ||
+                        successesSinceCheckpoint >= ManifestCheckpointPackageInterval ||
+                        checkpointClock.Elapsed >= ManifestCheckpointTimeInterval)
+                    {
+                        var checkpointPath = await TryWriteManifestAsync(
+                            computerModel,
+                            fullSourceWinDir,
+                            isOnlineTarget,
+                            backupRoot,
+                            duplicatePackagesAvoided,
+                            results,
+                            warnings: null).ConfigureAwait(false);
+
+                        if (!string.IsNullOrEmpty(checkpointPath))
+                        {
+                            checkpointManifestPath = checkpointPath;
+                            successesSinceCheckpoint = 0;
+                            checkpointClock.Restart();
+                        }
+                    }
+                }
             }
         }
         catch (OperationCanceledException)
@@ -328,17 +440,7 @@ public sealed class DriverExtractionService : IDriverExtractionService
         }
 
         // 7. Compute category breakdown & write Backup_Info/Manifest.json for extracted/recorded packages
-        var categoryBreakdown = results
-            .Where(r => r.Status == OperationStatus.Success)
-            .GroupBy(r => r.CategoryFolder, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(g => new CategoryExtractionSummary
-            {
-                Category = g.First().Category,
-                CategoryFolder = g.Key,
-                PackageCount = g.Count()
-            })
-            .ToArray();
+        var categoryBreakdown = ComputeCategoryBreakdown(results);
 
         var associatedDevicesCount = results
             .Where(r => r.Status == OperationStatus.Success)
@@ -347,27 +449,19 @@ public sealed class DriverExtractionService : IDriverExtractionService
         var manifestPath = string.Empty;
         if (results.Any(r => r.Status == OperationStatus.Success))
         {
-            try
-            {
-                var manifest = BuildManifest(
-                    computerModel,
-                    fullSourceWinDir,
-                    isOnlineTarget,
-                    backupRoot,
-                    duplicatePackagesAvoided,
-                    categoryBreakdown,
-                    results);
+            manifestPath = await TryWriteManifestAsync(
+                computerModel,
+                fullSourceWinDir,
+                isOnlineTarget,
+                backupRoot,
+                duplicatePackagesAvoided,
+                results,
+                warnings).ConfigureAwait(false);
 
-                manifestPath = await _manifestWriter.WriteManifestAsync(
-                    backupRoot,
-                    manifest,
-                    CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception ex)
+            // If the final write failed but an earlier checkpoint succeeded, the backup still has a manifest.
+            if (string.IsNullOrEmpty(manifestPath))
             {
-                var manifestErr = $"Failed writing Backup_Info/Manifest.json: {ex.Message}";
-                _logger.Warning(manifestErr);
-                warnings.Add(manifestErr);
+                manifestPath = checkpointManifestPath;
             }
         }
 
@@ -443,27 +537,43 @@ public sealed class DriverExtractionService : IDriverExtractionService
         bool isOnlineTarget,
         bool verifyExtractedFiles,
         ExistingDestinationBehavior existingBehavior,
+        Action<double, string>? onPackageProgress,
         CancellationToken cancellationToken)
     {
         var pkg = plan.Entry.Package;
         var destinationDirectory = plan.DestinationDirectory;
+        var stagingDirectory = destinationDirectory + StagingSuffix;
+        var replacedDirectory = destinationDirectory + ReplacedSuffix;
         var normalizedCategory = DriverBackupCategoryMapper.NormalizeBackupCategory(pkg.Category);
 
+        // A DriverStore package is a self-contained folder: copying it does not depend on INF metadata,
+        // so a metadata/parse failure during the scan must not block the extraction itself.
+        var metadataIncomplete = false;
         if (pkg.Status == DriverPackageStatus.FailedAnalysis)
         {
-            return BuildResult(
-                plan,
-                normalizedCategory,
-                pkg.PackageLocation,
-                OperationStatus.Skipped,
-                message: string.IsNullOrWhiteSpace(pkg.StatusReason)
-                    ? "Skipped package that failed analysis during scan."
-                    : $"Skipped: {pkg.StatusReason}");
+            if (!CanExtractDespiteFailedAnalysis(pkg))
+            {
+                return BuildResult(
+                    plan,
+                    normalizedCategory,
+                    pkg.PackageLocation,
+                    OperationStatus.Skipped,
+                    message: string.IsNullOrWhiteSpace(pkg.StatusReason)
+                        ? "Skipped package that failed analysis during scan."
+                        : $"Skipped: {pkg.StatusReason}");
+            }
+
+            metadataIncomplete = true;
         }
+
+        // Repair the state left behind by a crash/unplug during a previous staged replacement.
+        RecoverInterruptedReplacement(destinationDirectory, stagingDirectory, replacedDirectory);
 
         if (DirectoryHasExistingContent(destinationDirectory))
         {
-            if (existingBehavior == ExistingDestinationBehavior.SkipExisting)
+            // Only skip a destination that really looks like a finished package; a half-copied leftover is re-extracted.
+            if (existingBehavior == ExistingDestinationBehavior.SkipExisting &&
+                IsCompletePackageDirectory(destinationDirectory))
             {
                 return BuildResult(
                     plan,
@@ -490,6 +600,7 @@ public sealed class DriverExtractionService : IDriverExtractionService
                 isOnlineTarget,
                 out var resolvedSourceRoot,
                 out var sourceFiles,
+                out var missingFiles,
                 out var resolveError))
         {
             return BuildResult(
@@ -497,7 +608,8 @@ public sealed class DriverExtractionService : IDriverExtractionService
                 normalizedCategory,
                 pkg.PackageLocation,
                 OperationStatus.Failed,
-                message: resolveError);
+                message: resolveError,
+                missingFiles: missingFiles);
         }
 
         var expectCatalog = !string.IsNullOrWhiteSpace(pkg.CatalogFile) ||
@@ -510,10 +622,24 @@ public sealed class DriverExtractionService : IDriverExtractionService
                 normalizedCategory,
                 resolvedSourceRoot,
                 OperationStatus.VerificationFailed,
-                message: $"Incomplete source package: declared catalog '{pkg.CatalogFile}' is missing.");
+                message: $"Incomplete source package: declared catalog '{pkg.CatalogFile}' is missing.",
+                missingFiles: missingFiles);
         }
 
         var exactPackageBytes = sourceFiles.Sum(f => f.Length);
+
+        var longestPath = 0;
+        var longPathCount = 0;
+        foreach (var f in sourceFiles)
+        {
+            var length = destinationDirectory.Length + 1 + f.RelativeDestPath.Length;
+            longestPath = Math.Max(longestPath, length);
+            if (length > MaxSafePathLength)
+            {
+                longPathCount++;
+            }
+        }
+
         if (_diskSpaceProvider.TryGetAvailableFreeSpace(destinationDirectory, out var freeBytes) &&
             freeBytes < exactPackageBytes)
         {
@@ -525,50 +651,69 @@ public sealed class DriverExtractionService : IDriverExtractionService
                 message: $"Insufficient disk space for package ({FormatBytes(exactPackageBytes)} required, {FormatBytes(freeBytes)} available).");
         }
 
-        var createdNewPackageDir = !Directory.Exists(destinationDirectory);
         var expectations = new List<ExtractedFileExpectation>(sourceFiles.Count);
-        var tempFilesCreated = new List<string>();
         long bytesCopied = 0;
+        var filesDone = 0;
+        var progressTotalBytes = Math.Max(1L, exactPackageBytes);
+        var progressClock = Stopwatch.StartNew();
 
         try
         {
-            Directory.CreateDirectory(destinationDirectory);
+            // Everything is written into a staging folder first. The real destination is only touched
+            // (atomically swapped) after the whole package has been copied AND verified, so a failure or
+            // an unplugged USB drive can never leave a half-written / mixed old+new package behind.
+            DeleteDirectoryRobust(stagingDirectory);
+            Directory.CreateDirectory(stagingDirectory);
 
             foreach (var srcFile in sourceFiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var destFilePath = Path.Combine(destinationDirectory, srcFile.RelativeDestPath);
-                var destSubDir = Path.GetDirectoryName(destFilePath);
-                if (!string.IsNullOrWhiteSpace(destSubDir))
+                var stagedFilePath = Path.Combine(stagingDirectory, srcFile.RelativeDestPath);
+                var stagedSubDir = Path.GetDirectoryName(stagedFilePath);
+                if (!string.IsNullOrWhiteSpace(stagedSubDir))
                 {
-                    Directory.CreateDirectory(destSubDir);
+                    Directory.CreateDirectory(stagedSubDir);
                 }
 
-                var tempPath = destFilePath + TempPartSuffix;
-                tempFilesCreated.Add(tempPath);
-
-                await CopyFileReadOnlySourceAsync(srcFile.FullSourcePath, tempPath, cancellationToken).ConfigureAwait(false);
-
-                if (File.Exists(destFilePath))
-                {
-                    var attrs = File.GetAttributes(destFilePath);
-                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                var bytesBeforeFile = bytesCopied;
+                var sourceSha256 = await CopyFileWithHashAsync(
+                    srcFile.FullSourcePath,
+                    stagedFilePath,
+                    cancellationToken,
+                    copiedInFile =>
                     {
-                        File.SetAttributes(destFilePath, attrs & ~FileAttributes.ReadOnly);
-                    }
-                }
+                        if (onPackageProgress is null || progressClock.Elapsed < ByteProgressInterval)
+                        {
+                            return;
+                        }
 
-                File.Move(tempPath, destFilePath, overwrite: true);
-                tempFilesCreated.Remove(tempPath);
+                        progressClock.Restart();
+                        var done = bytesBeforeFile + copiedInFile;
+                        onPackageProgress(
+                            done / (double)progressTotalBytes * CopyPhaseProgressShare,
+                            $"{FormatBytes(done)} / {FormatBytes(exactPackageBytes)}");
+                    }).ConfigureAwait(false);
 
                 bytesCopied += srcFile.Length;
+                filesDone++;
+                if (onPackageProgress is not null)
+                {
+                    progressClock.Restart();
+                    onPackageProgress(
+                        bytesCopied / (double)progressTotalBytes * CopyPhaseProgressShare,
+                        $"{filesDone}/{sourceFiles.Count} files ({FormatBytes(bytesCopied)} / {FormatBytes(exactPackageBytes)})");
+                }
+
                 expectations.Add(new ExtractedFileExpectation(
                     srcFile.FullSourcePath,
-                    destFilePath,
+                    stagedFilePath,
                     srcFile.RelativeDestPath,
-                    srcFile.Length));
+                    srcFile.Length,
+                    sourceSha256));
             }
+
+            onPackageProgress?.Invoke(0.97, "verifying...");
 
             var verification = await _packageVerifier.VerifyAsync(
                 expectations,
@@ -578,7 +723,7 @@ public sealed class DriverExtractionService : IDriverExtractionService
 
             if (!verification.IsValid)
             {
-                CleanupIncompletePackage(destinationDirectory, createdNewPackageDir, tempFilesCreated);
+                DeleteDirectoryRobust(stagingDirectory);
                 return BuildResult(
                     plan,
                     normalizedCategory,
@@ -591,7 +736,33 @@ public sealed class DriverExtractionService : IDriverExtractionService
                     verifiedSysCount: verification.VerifiedSysCount,
                     sha256Verified: verification.Sha256Verified,
                     fileHashes: verification.FileHashes,
-                    message: verification.FailureReason);
+                    message: verification.FailureReason,
+                    missingFiles: missingFiles);
+            }
+
+            CommitStagedPackage(stagingDirectory, destinationDirectory, replacedDirectory);
+
+            var message = verifyExtractedFiles
+                ? $"Extracted and verified {expectations.Count} file(s) (SHA-256)."
+                : $"Extracted and verified {expectations.Count} file(s) (Size & Manifest).";
+
+            if (metadataIncomplete)
+            {
+                message += string.IsNullOrWhiteSpace(pkg.StatusReason)
+                    ? " Package metadata could not be fully analyzed during scan."
+                    : $" Package metadata could not be fully analyzed during scan ({pkg.StatusReason}).";
+            }
+
+            if (longPathCount > 0)
+            {
+                message += $" {longPathCount} destination path(s) exceed {MaxSafePathLength} characters (longest {longestPath}).";
+            }
+
+            if (missingFiles.Count > 0)
+            {
+                message += $" {missingFiles.Count} file(s) referenced by the INF were not found (may belong to other architectures): " +
+                           string.Join(", ", missingFiles.Take(MaxMissingFilesListed)) +
+                           (missingFiles.Count > MaxMissingFilesListed ? ", ..." : string.Empty);
             }
 
             return BuildResult(
@@ -606,18 +777,19 @@ public sealed class DriverExtractionService : IDriverExtractionService
                 verifiedSysCount: verification.VerifiedSysCount,
                 sha256Verified: verification.Sha256Verified,
                 fileHashes: verification.FileHashes,
-                message: verifyExtractedFiles
-                    ? $"Extracted and verified {expectations.Count} file(s) (SHA-256)."
-                    : $"Extracted and verified {expectations.Count} file(s) (Size & Manifest).");
+                message: message,
+                missingFiles: missingFiles,
+                maxDestinationPathLength: longestPath,
+                longPathCount: longPathCount);
         }
         catch (OperationCanceledException)
         {
-            CleanupIncompletePackage(destinationDirectory, createdNewPackageDir, tempFilesCreated);
+            DeleteDirectoryRobust(stagingDirectory);
             throw;
         }
         catch (Exception ex)
         {
-            CleanupIncompletePackage(destinationDirectory, createdNewPackageDir, tempFilesCreated);
+            DeleteDirectoryRobust(stagingDirectory);
             _logger.Warning("Failed extracting package {InfName} from {Source}: {Message}", pkg.InfName, resolvedSourceRoot, ex.Message);
 
             return BuildResult(
@@ -625,7 +797,8 @@ public sealed class DriverExtractionService : IDriverExtractionService
                 normalizedCategory,
                 resolvedSourceRoot,
                 OperationStatus.Failed,
-                message: ex.Message);
+                message: ex.Message,
+                missingFiles: missingFiles);
         }
     }
 
@@ -641,7 +814,10 @@ public sealed class DriverExtractionService : IDriverExtractionService
         int verifiedSysCount = 0,
         bool sha256Verified = false,
         IReadOnlyList<ExtractedFileHashInfo>? fileHashes = null,
-        string message = "")
+        string message = "",
+        IReadOnlyList<string>? missingFiles = null,
+        int maxDestinationPathLength = 0,
+        int longPathCount = 0)
     {
         var pkg = plan.Entry.Package;
         return new DriverPackageExtractionResult
@@ -670,8 +846,65 @@ public sealed class DriverExtractionService : IDriverExtractionService
             AssociatedHardwareIds = plan.Entry.MergedHardwareIds,
             AssociatedDeviceDescriptions = plan.Entry.MergedDeviceDescriptions,
             FileHashes = fileHashes ?? Array.Empty<ExtractedFileHashInfo>(),
+            MissingFiles = missingFiles ?? Array.Empty<string>(),
+            MaxDestinationPathLength = maxDestinationPathLength,
+            LongPathCount = longPathCount,
             Message = message
         };
+    }
+
+    private static CategoryExtractionSummary[] ComputeCategoryBreakdown(IReadOnlyList<DriverPackageExtractionResult> results)
+    {
+        return results
+            .Where(r => r.Status == OperationStatus.Success)
+            .GroupBy(r => r.CategoryFolder, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new CategoryExtractionSummary
+            {
+                Category = g.First().Category,
+                CategoryFolder = g.Key,
+                PackageCount = g.Count()
+            })
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Builds and writes Backup_Info/Manifest.json from the results gathered so far. Safe to call repeatedly:
+    /// the writer merges with the existing manifest by package folder. Returns an empty path on failure;
+    /// failures are only added to <paramref name="warnings"/> when a list is supplied (final write).
+    /// </summary>
+    private async Task<string> TryWriteManifestAsync(
+        string computerModel,
+        string sourceWindowsDirectory,
+        bool isOnlineTarget,
+        string backupRoot,
+        int duplicatePackagesAvoided,
+        IReadOnlyList<DriverPackageExtractionResult> results,
+        List<string>? warnings)
+    {
+        try
+        {
+            var manifest = BuildManifest(
+                computerModel,
+                sourceWindowsDirectory,
+                isOnlineTarget,
+                backupRoot,
+                duplicatePackagesAvoided,
+                ComputeCategoryBreakdown(results),
+                results);
+
+            return await _manifestWriter.WriteManifestAsync(
+                backupRoot,
+                manifest,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            var manifestErr = $"Failed writing Backup_Info/Manifest.json: {ex.Message}";
+            _logger.Warning(manifestErr);
+            warnings?.Add(manifestErr);
+            return string.Empty;
+        }
     }
 
     private static DriverBackupManifest BuildManifest(
@@ -684,7 +917,7 @@ public sealed class DriverExtractionService : IDriverExtractionService
         IReadOnlyList<DriverPackageExtractionResult> results)
     {
         var manifestPackages = results
-            .Where(r => r.Status is OperationStatus.Success or OperationStatus.VerificationFailed)
+            .Where(r => r.Status == OperationStatus.Success)
             .Select(r => new DriverBackupManifestPackage
             {
                 PackageId = r.PackageId,
@@ -801,9 +1034,11 @@ public sealed class DriverExtractionService : IDriverExtractionService
         bool isOnlineTarget,
         out string resolvedSourceRoot,
         out List<SourcePackageFile> files,
+        out List<string> missingFiles,
         out string errorMessage)
     {
         files = new List<SourcePackageFile>();
+        missingFiles = new List<string>();
         resolvedSourceRoot = pkg.PackageLocation;
         errorMessage = string.Empty;
 
@@ -867,7 +1102,9 @@ public sealed class DriverExtractionService : IDriverExtractionService
                 resolvedSourceRoot,
                 Path.Combine(sourceWindowsDirectory, "System32", "drivers"),
                 Path.Combine(sourceWindowsDirectory, "System32"),
-                Path.Combine(sourceWindowsDirectory, "SysWOW64")
+                Path.Combine(sourceWindowsDirectory, "SysWOW64"),
+                // Catalogs of installed packages live in the system CatRoot, not next to the INF.
+                Path.Combine(sourceWindowsDirectory, "System32", "CatRoot", SystemCatRootGuid)
             };
 
             if (!string.IsNullOrWhiteSpace(pkg.CatalogFile))
@@ -879,6 +1116,9 @@ public sealed class DriverExtractionService : IDriverExtractionService
                     files.Add(new SourcePackageFile(catPath, catName, new FileInfo(catPath).Length));
                 }
             }
+
+            var expectedReferenced = 0;
+            var locatedReferenced = 0;
 
             foreach (var referenced in pkg.IncludedFiles)
             {
@@ -893,11 +1133,28 @@ public sealed class DriverExtractionService : IDriverExtractionService
                     continue;
                 }
 
+                expectedReferenced++;
+
                 var foundPath = FindFileInSearchDirs(refName, searchDirs);
                 if (!string.IsNullOrWhiteSpace(foundPath))
                 {
                     files.Add(new SourcePackageFile(foundPath, refName, new FileInfo(foundPath).Length));
+                    locatedReferenced++;
                 }
+                else
+                {
+                    // INF [SourceDisksFiles*] sections list files for every architecture, so a missing name is
+                    // reported (not fatal) unless NOTHING the INF references could be located.
+                    missingFiles.Add(refName);
+                }
+            }
+
+            if (expectedReferenced > 0 && locatedReferenced == 0)
+            {
+                errorMessage =
+                    $"Incomplete source package: none of the {expectedReferenced} file(s) referenced by '{Path.GetFileName(pkg.InfPath)}' " +
+                    "could be located outside DriverStore; refusing to create an INF-only backup.";
+                return false;
             }
 
             return true;
@@ -928,80 +1185,359 @@ public sealed class DriverExtractionService : IDriverExtractionService
         return null;
     }
 
-    private static async Task CopyFileReadOnlySourceAsync(
+    /// <summary>
+    /// Copies a file with a single read of the source, computing its SHA-256 on the fly, and forces the data
+    /// to the physical medium (important for USB drives that may be unplugged right after completion).
+    /// </summary>
+    private static async Task<string> CopyFileWithHashAsync(
         string sourceFilePath,
-        string destinationTempPath,
-        CancellationToken cancellationToken)
+        string destinationPath,
+        CancellationToken cancellationToken,
+        Action<long>? onBytesCopied = null)
     {
-        await using var sourceStream = new FileStream(
-            sourceFilePath,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            CopyBufferSize,
-            useAsync: true);
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(CopyBufferSize);
 
-        await using var destStream = new FileStream(
-            destinationTempPath,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            CopyBufferSize,
-            useAsync: true);
+        try
+        {
+            await using var sourceStream = new FileStream(
+                sourceFilePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                4096,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
 
-        await sourceStream.CopyToAsync(destStream, CopyBufferSize, cancellationToken).ConfigureAwait(false);
-        await destStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            await using var destStream = new FileStream(
+                destinationPath,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                4096,
+                FileOptions.Asynchronous);
+
+            long copiedTotal = 0;
+            int read;
+            while ((read = await sourceStream.ReadAsync(buffer.AsMemory(0, CopyBufferSize), cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                hasher.AppendData(buffer, 0, read);
+                await destStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                copiedTotal += read;
+                onBytesCopied?.Invoke(copiedTotal);
+            }
+
+            await destStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            destStream.Flush(flushToDisk: true);
+
+            return Convert.ToHexString(hasher.GetHashAndReset());
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
-    private static void CleanupIncompletePackage(
-        string destinationDirectory,
-        bool createdNewPackageDir,
-        List<string> tempFilesCreated)
+    private static bool CanExtractDespiteFailedAnalysis(DriverPackageInfo pkg)
     {
-        foreach (var tempFile in tempFilesCreated)
+        if (!string.Equals(pkg.PackageSource, "DriverStore", StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(pkg.PackageLocation))
         {
-            try
-            {
-                if (File.Exists(tempFile))
-                {
-                    File.Delete(tempFile);
-                }
-            }
-            catch
-            {
-                // Best-effort temp cleanup.
-            }
+            return false;
         }
 
-        if (createdNewPackageDir && Directory.Exists(destinationDirectory))
+        try
         {
-            try
-            {
-                Directory.Delete(destinationDirectory, recursive: true);
-            }
-            catch
-            {
-                // Best-effort incomplete package folder cleanup.
-            }
+            return Directory.Exists(pkg.PackageLocation) &&
+                   Directory.EnumerateFiles(pkg.PackageLocation, "*.inf", SearchOption.AllDirectories).Any();
         }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsCompletePackageDirectory(string directoryPath)
+    {
+        try
+        {
+            var hasInf = false;
+            foreach (var file in Directory.EnumerateFiles(directoryPath, "*", SearchOption.AllDirectories))
+            {
+                if (file.EndsWith(LegacyTempPartSuffix, StringComparison.OrdinalIgnoreCase) ||
+                    file.EndsWith(StagingSuffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                if (file.EndsWith(".inf", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasInf = true;
+                }
+            }
+
+            return hasInf;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void RecoverInterruptedReplacement(
+        string destinationDirectory,
+        string stagingDirectory,
+        string replacedDirectory)
+    {
+        try
+        {
+            // Crash between "move old aside" and "move new into place": put the previous package back.
+            if (!Directory.Exists(destinationDirectory) && Directory.Exists(replacedDirectory))
+            {
+                Directory.Move(replacedDirectory, destinationDirectory);
+            }
+            else
+            {
+                DeleteDirectoryRobust(replacedDirectory);
+            }
+
+            DeleteDirectoryRobust(stagingDirectory);
+        }
+        catch
+        {
+            // Best-effort recovery.
+        }
+    }
+
+    private static void CommitStagedPackage(
+        string stagingDirectory,
+        string destinationDirectory,
+        string replacedDirectory)
+    {
+        var parent = Path.GetDirectoryName(destinationDirectory);
+        if (!string.IsNullOrWhiteSpace(parent))
+        {
+            Directory.CreateDirectory(parent);
+        }
+
+        if (!Directory.Exists(destinationDirectory))
+        {
+            Directory.Move(stagingDirectory, destinationDirectory);
+            return;
+        }
+
+        DeleteDirectoryRobust(replacedDirectory);
+        Directory.Move(destinationDirectory, replacedDirectory);
+
+        try
+        {
+            Directory.Move(stagingDirectory, destinationDirectory);
+        }
+        catch
+        {
+            if (!Directory.Exists(destinationDirectory) && Directory.Exists(replacedDirectory))
+            {
+                Directory.Move(replacedDirectory, destinationDirectory);
+            }
+
+            throw;
+        }
+
+        DeleteDirectoryRobust(replacedDirectory);
+    }
+
+    private static void DeleteDirectoryRobust(string path)
+    {
+        try
+        {
+            if (!Directory.Exists(path))
+            {
+                return;
+            }
+
+            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var attrs = File.GetAttributes(file);
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                    {
+                        File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
+                    }
+                }
+                catch
+                {
+                    // Ignore per-file attribute failures; the recursive delete below reports real problems.
+                }
+            }
+
+            Directory.Delete(path, recursive: true);
+        }
+        catch
+        {
+            // Best-effort cleanup.
+        }
+    }
+
+    private static string ShortHash(string value)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(value.ToLowerInvariant()));
+        return Convert.ToHexString(bytes, 0, 4).ToLowerInvariant();
     }
 
     private static IReadOnlyList<DriverPackageInfo> SelectTargetPackages(DriverExtractionRequest request)
+        => SelectTargetPackagesCore(request, out _);
+
+    /// <summary>What the bulk-selection filters removed or could not verify, for user-visible warnings.</summary>
+    private readonly record struct SelectionReport(
+        int SkippedOlderVersions,
+        int SkippedUnverifiedUsage,
+        int SkippedInactive,
+        int KeptWithUnknownUsage);
+
+    private static IReadOnlyList<DriverPackageInfo> SelectTargetPackagesCore(
+        DriverExtractionRequest request,
+        out SelectionReport report)
     {
+        report = default;
+
         if (request.Packages is null || request.Packages.Count == 0)
         {
             return Array.Empty<DriverPackageInfo>();
         }
 
+        IEnumerable<DriverPackageInfo> candidates = request.Packages;
+
+        if (request.ExcludeInboxPackages)
+        {
+            candidates = candidates.Where(p => !p.IsInbox);
+        }
+
         if (request.Mode == DriverExtractionMode.ByCategory && request.CategoryFilter.HasValue)
         {
             var targetBucket = DriverBackupCategoryMapper.NormalizeBackupCategory(request.CategoryFilter.Value);
-            return request.Packages
-                .Where(p => DriverBackupCategoryMapper.NormalizeBackupCategory(p.Category) == targetBucket)
-                .ToArray();
+            candidates = candidates.Where(p => DriverBackupCategoryMapper.NormalizeBackupCategory(p.Category) == targetBucket);
         }
 
-        return request.Packages;
+        var selected = candidates.ToList();
+
+        // Never drop packages the user picked one by one; these options only trim bulk (All/ByCategory) selections.
+        var isBulkSelection = request.Mode != DriverExtractionMode.Selected;
+        var skippedInactive = 0;
+        var keptUnknown = 0;
+
+        if (request.ActiveDriversOnly && isBulkSelection)
+        {
+            var active = new List<DriverPackageInfo>(selected.Count);
+            foreach (var package in selected)
+            {
+                if (package.IsInUse == true)
+                {
+                    active.Add(package);
+                }
+                else if (package.IsInUse is null)
+                {
+                    // Usage is unknown (offline Windows): never drop what we cannot judge.
+                    active.Add(package);
+                    keptUnknown++;
+                }
+                else
+                {
+                    skippedInactive++;
+                }
+            }
+
+            selected = active;
+        }
+
+        var skippedOlder = 0;
+        var skippedUnverified = 0;
+        if (request.KeepLatestVersionOnly && isBulkSelection)
+        {
+            selected = SelectLatestVersions(selected, out skippedOlder, out skippedUnverified);
+        }
+
+        report = new SelectionReport(skippedOlder, skippedUnverified, skippedInactive, keptUnknown);
+        return selected;
+    }
+
+    private readonly record struct VersionRank(DateTime Date, Version Version, bool IsKnown) : IComparable<VersionRank>
+    {
+        public int CompareTo(VersionRank other)
+        {
+            var byDate = Date.CompareTo(other.Date);
+            return byDate != 0 ? byDate : Version.CompareTo(other.Version);
+        }
+    }
+
+    private static VersionRank GetVersionRank(DriverPackageInfo pkg)
+    {
+        var hasDate = DateTime.TryParseExact(
+            pkg.Date?.Trim(),
+            "yyyy-MM-dd",
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None,
+            out var date);
+
+        var hasVersion = Version.TryParse(pkg.Version?.Trim(), out var version);
+
+        return new VersionRank(
+            hasDate ? date : DateTime.MinValue,
+            hasVersion && version is not null ? version : new Version(0, 0),
+            hasDate || hasVersion);
+    }
+
+    /// <summary>
+    /// Keeps the newest DriverStore package of each driver (same original INF, class, provider and architecture).
+    /// Only packages that are strictly older than the newest one AND not bound to an installed device are dropped;
+    /// equal or incomparable ones are kept.
+    /// </summary>
+    private static List<DriverPackageInfo> SelectLatestVersions(
+        IReadOnlyList<DriverPackageInfo> packages,
+        out int skippedCount,
+        out int skippedWithUnverifiedUsage)
+    {
+        var groups = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < packages.Count; i++)
+        {
+            var p = packages[i];
+            if (!string.Equals(p.PackageSource, "DriverStore", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(p.OriginalInfName))
+            {
+                continue;
+            }
+
+            var key = $"{p.OriginalInfName}|{p.ClassGuid}|{p.ProviderName}|{p.Architecture}";
+            if (!groups.TryGetValue(key, out var indexes))
+            {
+                groups[key] = indexes = [];
+            }
+
+            indexes.Add(i);
+        }
+
+        var dropped = new HashSet<int>();
+        foreach (var indexes in groups.Values.Where(g => g.Count > 1))
+        {
+            var ranks = indexes.Select(i => (Index: i, Rank: GetVersionRank(packages[i]))).ToList();
+            if (ranks.All(r => !r.Rank.IsKnown))
+            {
+                continue; // nothing comparable: do not guess
+            }
+
+            var best = ranks.Max(r => r.Rank);
+            foreach (var (index, rank) in ranks)
+            {
+                // A package an installed device is bound to is never dropped, even when a newer one exists.
+                if (rank.CompareTo(best) < 0 && packages[index].IsInUse != true)
+                {
+                    dropped.Add(index);
+                }
+            }
+        }
+
+        skippedCount = dropped.Count;
+        skippedWithUnverifiedUsage = dropped.Count(i => packages[i].IsInUse is null);
+        return packages.Where((_, i) => !dropped.Contains(i)).ToList();
     }
 
     private static List<PlannedPackageDestination> PlanDestinations(
@@ -1030,13 +1566,16 @@ public sealed class DriverExtractionService : IDriverExtractionService
                         : Path.GetFileNameWithoutExtension(pkg.InfName),
                     "pkg");
 
+                // Suffix derives from the package identity (not iteration order) so the same package
+                // always lands in the same folder across runs and selections.
+                var stableSuffix = ShortHash($"{pkg.PackageLocation}|{pkg.InfPath}|{pkg.Id}");
+                var uniqueDir = $"{candidateDir}_{suffixBase}_{stableSuffix}";
                 var counter = 2;
-                string uniqueDir;
-                do
+                while (!allocatedPaths.Add(uniqueDir))
                 {
-                    uniqueDir = $"{candidateDir}_{suffixBase}_{counter}";
+                    uniqueDir = $"{candidateDir}_{suffixBase}_{stableSuffix}_{counter}";
                     counter++;
-                } while (!allocatedPaths.Add(uniqueDir));
+                }
 
                 candidateDir = uniqueDir;
             }
@@ -1093,7 +1632,13 @@ public sealed class DriverExtractionService : IDriverExtractionService
             cleaned = $"_{cleaned}";
         }
 
-        return cleaned.Length > 80 ? cleaned[..80].TrimEnd('.', ' ') : cleaned;
+        if (cleaned.Length > 80)
+        {
+            // Keep a hash of the full name so truncation can never create ambiguous folder names.
+            return $"{cleaned[..64].TrimEnd('.', ' ')}_{ShortHash(cleaned)}";
+        }
+
+        return cleaned;
     }
 
     private static bool DirectoryHasExistingContent(string directoryPath)
@@ -1187,7 +1732,11 @@ public sealed class DriverExtractionService : IDriverExtractionService
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(pkg.DriverName) &&
+            // The driver name is only a fallback label for packages that carry no device description;
+            // adding it next to real descriptions would inflate the "associated devices" count.
+            var hasDeviceDescription = pkg.DeviceDescriptions.Any(d => !string.IsNullOrWhiteSpace(d));
+            if (!hasDeviceDescription &&
+                !string.IsNullOrWhiteSpace(pkg.DriverName) &&
                 !string.Equals(pkg.DriverName, "Unavailable", StringComparison.OrdinalIgnoreCase) &&
                 _seenDeviceDescriptions.Add(pkg.DriverName))
             {
