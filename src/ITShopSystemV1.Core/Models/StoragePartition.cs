@@ -17,14 +17,33 @@ public sealed record StoragePartition
     public string FileSystem { get; init; } = string.Empty;
     public long TotalSizeBytes { get; init; }
     public long? FreeSpaceBytes { get; init; }
+    public long? StartingOffsetBytes { get; init; }
     public string VolumeGuidPath { get; init; } = string.Empty;
+    public string VolumeSerialNumber { get; init; } = string.Empty;
     public PartitionTableStyle PartitionStyle { get; init; } = PartitionTableStyle.Unknown;
+    public string PartitionTypeName { get; init; } = string.Empty;
+    public string GptPartitionName { get; init; } = string.Empty;
+    public bool IsActiveBootPartition { get; init; }
+    public bool IsSystemOrReserved { get; init; }
     public bool IsRemovable { get; init; }
     public bool IsAccessible { get; init; }
     public string AccessibilityNote { get; init; } = string.Empty;
+    public BitLockerVolumeInfo? BitLocker { get; init; }
 
     public bool HasDriveLetter => !string.IsNullOrWhiteSpace(DriveLetter);
     public bool HasAccessibleFileSystemPath => IsAccessible && !string.IsNullOrWhiteSpace(RootPath);
+
+    public long? UsedSpaceBytes => FreeSpaceBytes.HasValue && TotalSizeBytes > 0
+        ? Math.Max(0, TotalSizeBytes - FreeSpaceBytes.Value)
+        : null;
+
+    public double? UsedPercentage => UsedSpaceBytes.HasValue && TotalSizeBytes > 0
+        ? Math.Clamp((double)UsedSpaceBytes.Value / TotalSizeBytes * 100.0, 0.0, 100.0)
+        : null;
+
+    public BitLockerStatus BitLockerStatus => BitLocker?.Status ?? BitLockerStatus.Unknown;
+    public bool IsBitLockerActive => BitLocker?.IsEncryptedOrActive ?? false;
+    public bool IsBitLockerLocked => BitLocker?.IsLocked ?? false;
 
     public string DisplayName => BuildDisplayName();
 

@@ -4,17 +4,23 @@ using ITShopSystemV1.Core.Models;
 namespace ITShopSystemV1.Infrastructure.Storage;
 
 /// <summary>
-/// Read-only storage discovery service combining Windows volume enumeration and physical disk layouts.
+/// Read-only storage discovery service combining Windows volume enumeration, physical disk layouts,
+/// and optional zero-WMI BitLocker status probing.
 /// </summary>
 public sealed class StorageDiscoveryService : IStorageDiscoveryService
 {
     private readonly INativeStorageProbe _probe;
     private readonly IAppLogger _logger;
+    private readonly IBitLockerProbe? _bitLockerProbe;
 
-    public StorageDiscoveryService(INativeStorageProbe probe, IAppLogger logger)
+    public StorageDiscoveryService(
+        INativeStorageProbe probe,
+        IAppLogger logger,
+        IBitLockerProbe? bitLockerProbe = null)
     {
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _bitLockerProbe = bitLockerProbe;
     }
 
     public Task<StorageDiscoveryResult> DiscoverStorageAsync(
@@ -46,7 +52,7 @@ public sealed class StorageDiscoveryService : IStorageDiscoveryService
 
             progress?.Report(new WindowsDetectionProgress
             {
-                Percentage = 45,
+                Percentage = 40,
                 Stage = "Storage Discovery",
                 Message = $"Querying physical disk layouts for {volumes.Count} volume(s)..."
             });
@@ -58,6 +64,14 @@ public sealed class StorageDiscoveryService : IStorageDiscoveryService
 
             var physicalDisks = _probe.EnumeratePhysicalDisks(candidateDisks, cancellationToken);
             var diskLookup = physicalDisks.ToDictionary(d => d.DiskNumber);
+            var layoutLookup = new Dictionary<(int DiskNumber, int PartitionNumber), NativeDiskPartitionSnapshot>();
+            foreach (var disk in physicalDisks)
+            {
+                foreach (var layoutPart in disk.Partitions)
+                {
+                    layoutLookup.TryAdd((disk.DiskNumber, layoutPart.PartitionNumber), layoutPart);
+                }
+            }
 
             var partitions = new List<StoragePartition>();
             var matchedKeys = new HashSet<(int DiskNumber, int PartitionNumber)>();
@@ -72,6 +86,12 @@ public sealed class StorageDiscoveryService : IStorageDiscoveryService
                     if (vol.DiskNumber.HasValue)
                     {
                         diskLookup.TryGetValue(vol.DiskNumber.Value, out parentDisk);
+                    }
+
+                    NativeDiskPartitionSnapshot? matchedLayout = null;
+                    if (vol.DiskNumber.HasValue && vol.PartitionNumber.HasValue)
+                    {
+                        layoutLookup.TryGetValue((vol.DiskNumber.Value, vol.PartitionNumber.Value), out matchedLayout);
                     }
 
                     var driveMount = vol.MountPaths.FirstOrDefault(p =>
@@ -105,6 +125,18 @@ public sealed class StorageDiscoveryService : IStorageDiscoveryService
                         ? $"disk{vol.DiskNumber.Value}-part{vol.PartitionNumber.Value}-{vol.VolumeGuidPath}"
                         : $"vol-{vol.VolumeGuidPath}";
 
+                    var totalSize = vol.TotalSizeBytes > 0
+                        ? vol.TotalSizeBytes
+                        : (matchedLayout?.PartitionLengthBytes ?? 0);
+
+                    var startingOffset = vol.StartingOffsetBytes ?? matchedLayout?.StartingOffset;
+                    var partitionTypeName = !string.IsNullOrWhiteSpace(vol.PartitionTypeName)
+                        ? vol.PartitionTypeName
+                        : (matchedLayout?.PartitionTypeName ?? string.Empty);
+                    var gptName = !string.IsNullOrWhiteSpace(vol.GptPartitionName)
+                        ? vol.GptPartitionName
+                        : (matchedLayout?.GptPartitionName ?? string.Empty);
+
                     partitions.Add(new StoragePartition
                     {
                         Id = id,
@@ -115,15 +147,24 @@ public sealed class StorageDiscoveryService : IStorageDiscoveryService
                         RootPath = rootPath,
                         VolumeLabel = vol.VolumeLabel,
                         FileSystem = vol.FileSystem,
-                        TotalSizeBytes = vol.TotalSizeBytes,
+                        VolumeSerialNumber = vol.VolumeSerialNumber,
+                        TotalSizeBytes = totalSize,
                         FreeSpaceBytes = vol.FreeSpaceBytes,
+                        StartingOffsetBytes = startingOffset,
                         VolumeGuidPath = vol.VolumeGuidPath,
                         PartitionStyle = vol.PartitionStyle != Core.Enums.PartitionTableStyle.Unknown
                             ? vol.PartitionStyle
-                            : (parentDisk?.PartitionStyle ?? Core.Enums.PartitionTableStyle.Unknown),
+                            : (matchedLayout?.PartitionStyle is { } ls && ls != Core.Enums.PartitionTableStyle.Unknown
+                                ? ls
+                                : (parentDisk?.PartitionStyle ?? Core.Enums.PartitionTableStyle.Unknown)),
+                        PartitionTypeName = partitionTypeName,
+                        GptPartitionName = gptName,
+                        IsActiveBootPartition = vol.IsActiveBootPartition || (matchedLayout?.IsActiveBootPartition ?? false),
+                        IsSystemOrReserved = vol.IsSystemOrReserved || (matchedLayout?.IsSystemOrReserved ?? false),
                         IsRemovable = isRemovable,
                         IsAccessible = isAccessible,
-                        AccessibilityNote = note
+                        AccessibilityNote = note,
+                        BitLocker = vol.BitLocker
                     });
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -162,12 +203,51 @@ public sealed class StorageDiscoveryService : IStorageDiscoveryService
                         FileSystem = string.Empty,
                         TotalSizeBytes = layoutPart.PartitionLengthBytes,
                         FreeSpaceBytes = null,
+                        StartingOffsetBytes = layoutPart.StartingOffset,
                         VolumeGuidPath = string.Empty,
                         PartitionStyle = layoutPart.PartitionStyle,
+                        PartitionTypeName = layoutPart.PartitionTypeName,
+                        GptPartitionName = layoutPart.GptPartitionName,
+                        IsActiveBootPartition = layoutPart.IsActiveBootPartition,
+                        IsSystemOrReserved = layoutPart.IsSystemOrReserved,
                         IsRemovable = disk.IsRemovable,
                         IsAccessible = false,
                         AccessibilityNote = "Partition has no accessible filesystem path (unmounted or system-reserved)"
                     });
+                }
+            }
+
+            if (_bitLockerProbe is not null && partitions.Count > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                progress?.Report(new WindowsDetectionProgress
+                {
+                    Percentage = 75,
+                    Stage = "BitLocker Check",
+                    Message = $"Inspecting BitLocker encryption status for {partitions.Count} partition(s)..."
+                });
+
+                try
+                {
+                    var bitLockerMap = _bitLockerProbe.ProbePartitions(partitions, physicalDisks, cancellationToken);
+                    for (var i = 0; i < partitions.Count; i++)
+                    {
+                        var part = partitions[i];
+                        if (bitLockerMap.TryGetValue(part.Id, out var info))
+                        {
+                            partitions[i] = part with { BitLocker = info };
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    var message = $"BitLocker status inspection warning: {ex.Message}";
+                    _logger.Warning(message);
+                    warnings.Add(message);
                 }
             }
 
@@ -183,9 +263,15 @@ public sealed class StorageDiscoveryService : IStorageDiscoveryService
                     DiskNumber = d.DiskNumber,
                     Model = d.Model,
                     SerialNumber = d.SerialNumber,
+                    FirmwareRevision = d.FirmwareRevision,
                     BusType = d.BusType,
+                    MediaType = d.MediaType,
                     PartitionStyle = d.PartitionStyle,
                     TotalSizeBytes = d.TotalSizeBytes,
+                    LogicalSectorSizeBytes = d.LogicalSectorSizeBytes,
+                    PhysicalSectorSizeBytes = d.PhysicalSectorSizeBytes,
+                    SmartPredictFailure = d.SmartPredictFailure,
+                    TemperatureCelsius = d.TemperatureCelsius,
                     IsRemovable = d.IsRemovable,
                     IsAccessible = d.IsAccessible,
                     StatusMessage = d.StatusMessage,

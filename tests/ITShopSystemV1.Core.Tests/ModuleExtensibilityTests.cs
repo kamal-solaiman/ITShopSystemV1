@@ -103,6 +103,7 @@ public sealed class ModuleExtensibilityTests
 
         Assert.NotNull(provider.GetRequiredService<MainWindowViewModel>());
         Assert.NotNull(provider.GetRequiredService<HomeViewModel>());
+        Assert.NotNull(provider.GetRequiredService<ISystemHardwareInfoService>());
         Assert.NotNull(provider.GetRequiredService<IStorageDiscoveryService>());
         Assert.NotNull(provider.GetRequiredService<IWindowsDetectionService>());
         Assert.NotNull(provider.GetRequiredService<IDriverScanningService>());

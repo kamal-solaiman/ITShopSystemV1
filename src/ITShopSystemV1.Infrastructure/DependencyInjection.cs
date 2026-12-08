@@ -32,10 +32,13 @@ public static class DependencyInjection
 
         services.AddSingleton<IFileSystemService, FileSystemService>();
         services.AddSingleton<IEnvironmentInfoService>(_ => new EnvironmentInfoService(logDirectory));
+        services.AddSingleton<ISystemHardwareProbe, WindowsNativeHardwareProbe>();
+        services.AddSingleton<ISystemHardwareInfoService, SystemHardwareInfoService>();
         services.AddSingleton<IModuleCatalog, ModuleCatalog>();
 
         // Phase 3: Read-only Storage Discovery & Windows Detection Engine
         services.AddSingleton<INativeStorageProbe, WindowsNativeStorageProbe>();
+        services.AddSingleton<IBitLockerProbe, WindowsBitLockerProbe>();
         services.AddSingleton<IStorageDiscoveryService, StorageDiscoveryService>();
         services.AddSingleton<IPeMetadataReader, PeMetadataReader>();
         services.AddSingleton<IOfflineRegistryReader, OfflineRegistryHiveReader>();

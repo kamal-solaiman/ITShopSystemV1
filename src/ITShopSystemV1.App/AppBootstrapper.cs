@@ -74,7 +74,7 @@ public static class AppBootstrapper
             {
                 RouteKey = AppConstants.HomeRouteKey,
                 Title = "Home",
-                Subtitle = "Overview & Installed Modules",
+                Subtitle = "System Identity, Storage, BitLocker & Modules",
                 DisplayOrder = 0,
                 SupportsStandaloneWindow = false,
                 IsModuleEntry = false

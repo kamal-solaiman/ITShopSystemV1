@@ -4,93 +4,1374 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              mc:Ignorable="d"
-             d:DesignHeight="600" d:DesignWidth="900">
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="28">
-            <!-- Hero Header -->
+             d:DesignHeight="960" d:DesignWidth="1040">
+    <UserControl.Resources>
+        <!-- Reusable Subtle Inline Copy Value Button -->
+        <Style x:Key="CopyFieldButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="CopyBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="CopyBorder" Property="Opacity" Value="0.82" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Key-Value Row Style for Firmware / Motherboard Specs -->
+        <Style x:Key="SpecLabelStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="SpecValueStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="TextAlignment" Value="Right" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <!-- Shared Partition Table Row Template -->
+        <DataTemplate x:Key="PartitionRowTemplate">
+            <Border BorderBrush="#1E293B"
+                    BorderThickness="0,1,0,0"
+                    Padding="12,10"
+                    ToolTip="{Binding RowTooltip}">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="#0F172A" />
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#162033" />
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="72" />
+                        <ColumnDefinition Width="1.45*" />
+                        <ColumnDefinition Width="76" />
+                        <ColumnDefinition Width="1.55*" />
+                        <ColumnDefinition Width="1.35*" />
+                        <ColumnDefinition Width="96" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Column 0: Drive Letter + Partition Index -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border MinWidth="34"
+                                Padding="6,4"
+                                CornerRadius="5"
+                                BorderThickness="1"
+                                HorizontalAlignment="Left">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="#1E293B" />
+                                    <Setter Property="BorderBrush" Value="#334155" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasDriveLetter}" Value="True">
+                                            <Setter Property="Background" Value="#1E3A8A" />
+                                            <Setter Property="BorderBrush" Value="#2563EB" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsBitLockerLocked}" Value="True">
+                                            <Setter Property="Background" Value="#450A0A" />
+                                            <Setter Property="BorderBrush" Value="#DC2626" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding LetterText}"
+                                       FontSize="12"
+                                       FontWeight="Bold"
+                                       HorizontalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="#94A3B8" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasDriveLetter}" Value="True">
+                                                <Setter Property="Foreground" Value="#DBEAFE" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsBitLockerLocked}" Value="True">
+                                                <Setter Property="Foreground" Value="#FCA5A5" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Border>
+                        <TextBlock Text="{Binding PartitionIndexText}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+
+                    <!-- Column 1: Label, Role Tag, Type & Serial -->
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <DockPanel HorizontalAlignment="Left" LastChildFill="True">
+                            <Border DockPanel.Dock="Right"
+                                    Background="#172554"
+                                    BorderBrush="#1D4ED8"
+                                    BorderThickness="1"
+                                    CornerRadius="3"
+                                    Padding="5,1"
+                                    Margin="6,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding HasRoleTag, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <TextBlock Text="{Binding RoleTag}"
+                                           Foreground="#93C5FD"
+                                           FontSize="9.5"
+                                           FontWeight="Bold" />
+                            </Border>
+                            <TextBlock Text="{Binding TitleText}"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Text="{Binding TypeAndSerialText}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="10.5"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+
+                    <!-- Column 2: File System -->
+                    <Border Grid.Column="2"
+                            Background="#1E293B"
+                            BorderBrush="#334155"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="6,3"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding FileSystemText}"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Border>
+
+                    <!-- Column 3: Capacity & Usage Bar -->
+                    <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right"
+                                       Text="{Binding UsedPercentText}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Visibility="{Binding HasUsageMetrics, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            <TextBlock Text="{Binding TotalSizeText}"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold" />
+                        </DockPanel>
+                        <ProgressBar Style="{StaticResource AppProgressBarStyle}"
+                                     Height="6"
+                                     Background="#1E293B"
+                                     Value="{Binding UsedPercentage, Mode=OneWay}"
+                                     Foreground="{Binding UsedPercentage, Converter={StaticResource UsageLevelToBrushConverter}}"
+                                     Margin="0,4,0,3"
+                                     Visibility="{Binding HasUsageMetrics, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <TextBlock Text="{Binding SpaceBreakdownText}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="10.5"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,1,0,0" />
+                    </StackPanel>
+
+                    <!-- Column 4: BitLocker Status Badge + Cipher/Protectors -->
+                    <StackPanel Grid.Column="4"
+                                VerticalAlignment="Center"
+                                Margin="0,0,10,0"
+                                ToolTip="{Binding BitLockerTooltip}">
+                        <Border Background="{Binding BitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Background}"
+                                BorderBrush="{Binding BitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Border}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="8,2.5"
+                                HorizontalAlignment="Left">
+                            <TextBlock Text="{Binding BitLockerBadgeText}"
+                                       Foreground="{Binding BitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Foreground}"
+                                       FontSize="10.5"
+                                       FontWeight="Bold" />
+                        </Border>
+                        <TextBlock Text="{Binding BitLockerDetailsText}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="10"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,3,0,0"
+                                   Visibility="{Binding HasBitLockerDetails, Converter={StaticResource BoolToVisibilityConverter}}" />
+                    </StackPanel>
+
+                    <!-- Column 5: Access / Status -->
+                    <StackPanel Grid.Column="5" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding AccessBadgeText}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="#94A3B8" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsAccessible}" Value="True">
+                                            <Setter Property="Foreground" Value="#34D399" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsBitLockerLocked}" Value="True">
+                                            <Setter Property="Foreground" Value="#FCA5A5" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding AccessNoteText}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="10"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="24,20,24,28">
+
+            <!-- ========================================================= -->
+            <!-- 1. DEVICE HERO HEADER + 4 CORE IDENTITY TILES              -->
+            <!-- ========================================================= -->
             <Border Background="{StaticResource SurfaceCardBrush}"
                     BorderBrush="{StaticResource AppBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="10"
-                    Padding="24"
-                    Margin="0,0,0,20">
+                    Padding="22,20"
+                    Margin="0,0,0,16">
                 <StackPanel>
-                    <TextBlock Text="{Binding ApplicationName}"
-                               Foreground="{StaticResource TextPrimaryBrush}"
-                               FontSize="26"
-                               FontWeight="Bold" />
-                    <TextBlock Text="Modular Windows Maintenance &amp; System Diagnostics Suite"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               FontSize="14"
-                               Margin="0,6,0,16" />
+                    <DockPanel LastChildFill="True" Margin="0,0,0,16">
+                        <!-- Right Action Controls -->
+                        <StackPanel DockPanel.Dock="Right"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Top"
+                                    Margin="12,0,0,0">
+                            <Border Background="#064E3B"
+                                    BorderBrush="#059669"
+                                    BorderThickness="1"
+                                    CornerRadius="5"
+                                    Padding="9,4"
+                                    Margin="0,0,8,0"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding HasCopyStatus, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <TextBlock Text="{Binding CopyStatusText}"
+                                           Foreground="#6EE7B7"
+                                           FontSize="11"
+                                           FontWeight="SemiBold" />
+                            </Border>
 
-                    <WrapPanel>
-                        <Border Background="#0F172A"
+                            <Button Content="Copy Report"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Command="{Binding CopySummaryCommand}"
+                                    ToolTip="Copy full device, manufacturer, BIOS, storage, and BitLocker report to clipboard"
+                                    Margin="0,0,8,0" />
+
+                            <Button Content="Cancel"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    BorderBrush="#7F1D1D"
+                                    Foreground="#FCA5A5"
+                                    Command="{Binding CancelRefreshCommand}"
+                                    Visibility="{Binding IsLoadingStorage, Converter={StaticResource BoolToVisibilityConverter}}"
+                                    Margin="0,0,8,0" />
+
+                            <Button Content="Refresh All"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Command="{Binding RefreshCommand}"
+                                    ToolTip="Re-scan hardware, disks, partitions, and BitLocker protection status" />
+                        </StackPanel>
+
+                        <!-- Left Brand / Identity Header -->
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,8">
+                                <Border Background="#1E3A8A"
+                                        BorderBrush="#2563EB"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="8,2.5"
+                                        Margin="0,0,6,4">
+                                    <TextBlock Text="{Binding VendorBadgeText}"
+                                               Foreground="#BFDBFE"
+                                               FontSize="10.5"
+                                               FontWeight="Bold" />
+                                </Border>
+
+                                <Border Background="#0F172A"
+                                        BorderBrush="{StaticResource AppBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="8,2.5"
+                                        Margin="0,0,6,4">
+                                    <TextBlock Text="{Binding RuntimeModeBadgeText}"
+                                               Foreground="#CBD5E1"
+                                               FontSize="10.5"
+                                               FontWeight="SemiBold" />
+                                </Border>
+
+                                <Border Background="#0F172A"
+                                        BorderBrush="{StaticResource AppBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="8,2.5"
+                                        Margin="0,0,6,4">
+                                    <TextBlock Text="{Binding HardwareInfo.DisplayBootMode}"
+                                               Foreground="#93C5FD"
+                                               FontSize="10.5"
+                                               FontWeight="SemiBold" />
+                                </Border>
+
+                                <Border CornerRadius="4"
+                                        BorderThickness="1"
+                                        Padding="8,2.5"
+                                        Margin="0,0,6,4">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#0F172A" />
+                                            <Setter Property="BorderBrush" Value="#334155" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSecureBootEnabled}" Value="True">
+                                                    <Setter Property="Background" Value="#064E3B" />
+                                                    <Setter Property="BorderBrush" Value="#059669" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding SecureBootBadgeText}"
+                                               FontSize="10.5"
+                                               FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#94A3B8" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSecureBootEnabled}" Value="True">
+                                                        <Setter Property="Foreground" Value="#6EE7B7" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                            </WrapPanel>
+
+                            <TextBlock Text="{Binding DeviceHeadline}"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       FontSize="24"
+                                       FontWeight="Bold"
+                                       TextWrapping="Wrap" />
+
+                            <TextBlock Text="{Binding DeviceMetaSubtitle}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="12.5"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- 4 Highlight Identity KPI Cards -->
+                    <UniformGrid Columns="4" Margin="0,0,-10,0">
+                        <!-- Manufacturer -->
+                        <Border Background="{StaticResource InputWellBrush}"
                                 BorderBrush="{StaticResource AppBorderBrush}"
                                 BorderThickness="1"
-                                CornerRadius="6"
-                                Padding="12,8"
-                                Margin="0,0,12,8">
+                                CornerRadius="8"
+                                Padding="14,11"
+                                Margin="0,0,10,0">
                             <StackPanel>
-                                <TextBlock Text="RUNTIME MODE"
+                                <TextBlock Text="MANUFACTURER"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            FontSize="10"
-                                           FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding Environment.Mode}"
+                                           FontWeight="Bold" />
+                                <TextBlock Text="{Binding HardwareInfo.DisplayManufacturer}"
                                            Foreground="{StaticResource TextPrimaryBrush}"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           Margin="0,2,0,0" />
+                                           FontSize="15"
+                                           FontWeight="Bold"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding HardwareInfo.DisplayManufacturer}"
+                                           Margin="0,4,0,2" />
+                                <TextBlock Text="{Binding ManufacturerSubtext}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="11"
+                                           TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                         </Border>
 
-                        <Border Background="#0F172A"
+                        <!-- Model -->
+                        <Border Background="{StaticResource InputWellBrush}"
                                 BorderBrush="{StaticResource AppBorderBrush}"
                                 BorderThickness="1"
-                                CornerRadius="6"
-                                Padding="12,8"
-                                Margin="0,0,12,8">
+                                CornerRadius="8"
+                                Padding="14,11"
+                                Margin="0,0,10,0">
                             <StackPanel>
-                                <TextBlock Text="OPERATING SYSTEM"
+                                <TextBlock Text="MODEL"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            FontSize="10"
-                                           FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding Environment.OperatingSystemDescription}"
+                                           FontWeight="Bold" />
+                                <TextBlock Text="{Binding HardwareInfo.DisplayModel}"
                                            Foreground="{StaticResource TextPrimaryBrush}"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           Margin="0,2,0,0" />
+                                           FontSize="15"
+                                           FontWeight="Bold"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding HardwareInfo.DisplayModel}"
+                                           Margin="0,4,0,2" />
+                                <TextBlock Text="{Binding ModelSubtext}"
+                                           Foreground="#60A5FA"
+                                           FontSize="11"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding ModelSubtext}" />
                             </StackPanel>
                         </Border>
 
-                        <Border Background="#0F172A"
+                        <!-- BIOS Version -->
+                        <Border Background="{StaticResource InputWellBrush}"
                                 BorderBrush="{StaticResource AppBorderBrush}"
                                 BorderThickness="1"
-                                CornerRadius="6"
-                                Padding="12,8"
-                                Margin="0,0,12,8">
+                                CornerRadius="8"
+                                Padding="14,11"
+                                Margin="0,0,10,0">
                             <StackPanel>
-                                <TextBlock Text="RUNTIME"
+                                <TextBlock Text="BIOS VERSION"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            FontSize="10"
-                                           FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding Environment.DotNetVersion}"
+                                           FontWeight="Bold" />
+                                <TextBlock Text="{Binding HardwareInfo.DisplayBiosVersion}"
                                            Foreground="{StaticResource TextPrimaryBrush}"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           Margin="0,2,0,0" />
+                                           FontSize="15"
+                                           FontWeight="Bold"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding HardwareInfo.DisplayBiosVersion}"
+                                           Margin="0,4,0,2" />
+                                <TextBlock Text="{Binding BiosSubtext}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="11"
+                                           TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                         </Border>
-                    </WrapPanel>
+
+                        <!-- Serial Number / Service Tag (click to copy) -->
+                        <Border Background="{StaticResource InputWellBrush}"
+                                BorderBrush="#1D4ED8"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="14,11"
+                                Margin="0,0,10,0">
+                            <Button Style="{StaticResource CopyFieldButtonStyle}"
+                                    Command="{Binding CopySerialCommand}"
+                                    ToolTip="Click to copy serial number / service tag">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding HardwareInfo.SerialNumberLabel}"
+                                               Foreground="#93C5FD"
+                                               FontSize="10"
+                                               FontWeight="Bold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding HardwareInfo.DisplaySerialNumber}"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               FontSize="15"
+                                               FontWeight="Bold"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,4,0,2" />
+                                    <TextBlock Text="{Binding SerialSubtext}"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               FontSize="11"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Button>
+                        </Border>
+                    </UniformGrid>
                 </StackPanel>
             </Border>
 
-            <!-- Registered Modules Section -->
+            <!-- ========================================================= -->
+            <!-- 2. MANUFACTURER / OEM DETAILS  +  BIOS / FIRMWARE / HW     -->
+            <!-- ========================================================= -->
+            <Grid Margin="0,0,0,22">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.2*" />
+                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="1*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Card: Manufacturer, Vendor-Specific Identifiers & Motherboard -->
+                <Border Grid.Column="0"
+                        Background="{StaticResource SurfaceCardBrush}"
+                        BorderBrush="{StaticResource AppBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="18,16">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <Border DockPanel.Dock="Right"
+                                    Background="#0F172A"
+                                    BorderBrush="{StaticResource AppBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="8,3"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding HardwareInfo.VendorProfileName, StringFormat='{}{0} Profile'}"
+                                           Foreground="#93C5FD"
+                                           FontSize="10.5"
+                                           FontWeight="SemiBold" />
+                            </Border>
+                            <StackPanel>
+                                <TextBlock Text="Manufacturer &amp; OEM Identifiers"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           FontSize="15"
+                                           FontWeight="Bold" />
+                                <TextBlock Text="Click any value to copy for driver or warranty lookup"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="11"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Vendor-Tailored Highlights Grid -->
+                        <ItemsControl ItemsSource="{Binding HardwareInfo.ManufacturerHighlights}"
+                                      Margin="0,0,-8,0">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="2" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#0F172A"
+                                            CornerRadius="6"
+                                            Padding="11,8"
+                                            Margin="0,0,8,8"
+                                            BorderThickness="1">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="BorderBrush" Value="#273449" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsHighlight}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="#1E3A8A" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <Button Style="{StaticResource CopyFieldButtonStyle}"
+                                                Command="{Binding DataContext.CopyValueCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding Value}"
+                                                ToolTip="{Binding Value}">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Label}"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           FontSize="10"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Value}"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                           FontSize="12.5"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,2,0,0" />
+                                                <TextBlock Text="{Binding Note}"
+                                                           Foreground="#64748B"
+                                                           FontSize="9.5"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,1,0,0"
+                                                           Visibility="{Binding Note, Converter={StaticResource NullToVisibilityConverter}}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Motherboard / Baseboard Sub-Section -->
+                        <Border Height="1"
+                                Background="{StaticResource AppBorderBrush}"
+                                Margin="0,6,0,10" />
+
+                        <TextBlock Text="MOTHERBOARD / BASEBOARD"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="10.5"
+                                   FontWeight="Bold"
+                                   Margin="0,0,0,8" />
+
+                        <UniformGrid Columns="2" Margin="0,0,-8,0">
+                            <Border Background="#0F172A" BorderBrush="#273449" BorderThickness="1" CornerRadius="6" Padding="11,7" Margin="0,0,8,6">
+                                <StackPanel>
+                                    <TextBlock Text="Board Manufacturer" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding HardwareInfo.DisplayBaseBoardManufacturer}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#0F172A" BorderBrush="#273449" BorderThickness="1" CornerRadius="6" Padding="11,7" Margin="0,0,8,6">
+                                <Button Style="{StaticResource CopyFieldButtonStyle}"
+                                        Command="{Binding CopyValueCommand}"
+                                        CommandParameter="{Binding HardwareInfo.DisplayBaseBoardProduct}"
+                                        ToolTip="Click to copy board model / ID">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding HardwareInfo.BaseBoardProductLabel}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding HardwareInfo.DisplayBaseBoardProduct}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </Button>
+                            </Border>
+
+                            <Border Background="#0F172A" BorderBrush="#273449" BorderThickness="1" CornerRadius="6" Padding="11,7" Margin="0,0,8,0">
+                                <StackPanel>
+                                    <TextBlock Text="Board Revision / Version" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding HardwareInfo.DisplayBaseBoardVersion}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#0F172A" BorderBrush="#273449" BorderThickness="1" CornerRadius="6" Padding="11,7" Margin="0,0,8,0">
+                                <Button Style="{StaticResource CopyFieldButtonStyle}"
+                                        Command="{Binding CopyValueCommand}"
+                                        CommandParameter="{Binding HardwareInfo.DisplayBaseBoardSerial}"
+                                        ToolTip="Click to copy board serial number">
+                                    <StackPanel>
+                                        <TextBlock Text="Board Serial Number" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding HardwareInfo.DisplayBaseBoardSerial}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </Button>
+                            </Border>
+                        </UniformGrid>
+
+                        <!-- Optional Windows OEM Support Registration -->
+                        <Border Background="#0F172A"
+                                BorderBrush="#1E3A8A"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="11,8"
+                                Margin="0,10,0,0"
+                                Visibility="{Binding HardwareInfo.HasOemSupportInfo, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <StackPanel>
+                                <TextBlock Text="REGISTERED OEM SUPPORT"
+                                           Foreground="#93C5FD"
+                                           FontSize="10"
+                                           FontWeight="Bold"
+                                           Margin="0,0,0,3" />
+                                <TextBlock Text="{Binding HardwareInfo.OemSupportUrl}"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           FontSize="11.5"
+                                           TextTrimming="CharacterEllipsis"
+                                           Visibility="{Binding HardwareInfo.OemSupportUrl, Converter={StaticResource NullToVisibilityConverter}}" />
+                                <TextBlock Text="{Binding HardwareInfo.OemSupportPhone, StringFormat='Phone: {0}'}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="11"
+                                           Visibility="{Binding HardwareInfo.OemSupportPhone, Converter={StaticResource NullToVisibilityConverter}}" />
+                                <TextBlock Text="{Binding HardwareInfo.OemSupportHours, StringFormat='Hours: {0}'}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="11"
+                                           Visibility="{Binding HardwareInfo.OemSupportHours, Converter={StaticResource NullToVisibilityConverter}}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Right Card: BIOS, Firmware & Core Hardware -->
+                <Border Grid.Column="2"
+                        Background="{StaticResource SurfaceCardBrush}"
+                        BorderBrush="{StaticResource AppBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="18,16">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <TextBlock DockPanel.Dock="Right"
+                                       Text="{Binding DataSourcesSummary}"
+                                       Foreground="#64748B"
+                                       FontSize="10"
+                                       VerticalAlignment="Center" />
+                            <StackPanel>
+                                <TextBlock Text="BIOS, Firmware &amp; Hardware"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           FontSize="15"
+                                           FontWeight="Bold" />
+                                <TextBlock Text="Zero-WMI SMBIOS &amp; Win32 readout"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="11"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <Border Background="#0F172A"
+                                BorderBrush="#273449"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="13,10">
+                            <StackPanel>
+                                <Grid Margin="0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="BIOS Vendor" Style="{StaticResource SpecLabelStyle}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding HardwareInfo.DisplayBiosVendor}" ToolTip="{Binding HardwareInfo.DisplayBiosVendor}" Style="{StaticResource SpecValueStyle}" Margin="12,0,0,0" />
+                                </Grid>
+                                <Border Height="1" Background="#1E293B" Margin="0,4" />
+
+                                <Grid Margin="0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="BIOS Version" Style="{StaticResource SpecLabelStyle}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding HardwareInfo.DisplayBiosVersion}" ToolTip="{Binding HardwareInfo.DisplayBiosVersion}" Style="{StaticResource SpecValueStyle}" Foreground="#93C5FD" Margin="12,0,0,0" />
+                                </Grid>
+                                <Border Height="1" Background="#1E293B" Margin="0,4" />
+
+                                <Grid Margin="0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Release Date" Style="{StaticResource SpecLabelStyle}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding HardwareInfo.DisplayBiosReleaseDate}" Style="{StaticResource SpecValueStyle}" Margin="12,0,0,0" />
+                                </Grid>
+                                <Border Height="1" Background="#1E293B" Margin="0,4" />
+
+                                <Grid Margin="0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="BIOS Release / EC" Style="{StaticResource SpecLabelStyle}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding BiosReleaseAndEcText}" Style="{StaticResource SpecValueStyle}" Margin="12,0,0,0" />
+                                </Grid>
+                                <Border Height="1" Background="#1E293B" Margin="0,4" />
+
+                                <Grid Margin="0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="ROM Size / SMBIOS" Style="{StaticResource SpecLabelStyle}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding BiosRomAndSmbiosText}" Style="{StaticResource SpecValueStyle}" Margin="12,0,0,0" />
+                                </Grid>
+                                <Border Height="1" Background="#1E293B" Margin="0,4" />
+
+                                <Grid Margin="0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Boot Firmware Mode" Style="{StaticResource SpecLabelStyle}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding HardwareInfo.DisplayBootMode}" Style="{StaticResource SpecValueStyle}" Margin="12,0,0,0" />
+                                </Grid>
+                                <Border Height="1" Background="#1E293B" Margin="0,4" />
+
+                                <Grid Margin="0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Secure Boot" Style="{StaticResource SpecLabelStyle}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding HardwareInfo.DisplaySecureBoot}" Margin="12,0,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource SpecValueStyle}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSecureBootEnabled}" Value="True">
+                                                        <Setter Property="Foreground" Value="#34D399" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Core Compute Snapshot (CPU, RAM, .NET) -->
+                        <TextBlock Text="CORE COMPUTE"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="10.5"
+                                   FontWeight="Bold"
+                                   Margin="0,14,0,8" />
+
+                        <Border Background="#0F172A"
+                                BorderBrush="#273449"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="13,10">
+                            <StackPanel>
+                                <TextBlock Text="Processor (CPU)"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="10"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding HardwareInfo.DisplayProcessor}"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap"
+                                           Margin="0,2,0,10" />
+
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Text="{Binding HardwareInfo.DisplayTotalMemory}"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               FontSize="12"
+                                               FontWeight="Bold" />
+                                    <TextBlock Text="Installed Memory (RAM)"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               FontSize="10"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+                                <ProgressBar Style="{StaticResource AppProgressBarStyle}"
+                                             Background="#1E293B"
+                                             Height="6"
+                                             Value="{Binding HardwareInfo.MemoryUsedPercentage, Mode=OneWay}"
+                                             Foreground="{Binding HardwareInfo.MemoryUsedPercentage, Converter={StaticResource UsageLevelToBrushConverter}}"
+                                             Margin="0,5,0,4"
+                                             Visibility="{Binding HasMemoryInfo, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <TextBlock Text="{Binding HardwareInfo.DisplayMemorySummary}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="10.5"
+                                           TextTrimming="CharacterEllipsis" />
+
+                                <Border Height="1" Background="#1E293B" Margin="0,9,0,7" />
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text=".NET Runtime" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Environment.DotNetVersion}" Foreground="#CBD5E1" FontSize="11" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- ========================================================= -->
+            <!-- 3. STORAGE DRIVES, PARTITIONS & BITLOCKER SECTION          -->
+            <!-- ========================================================= -->
+            <DockPanel Margin="0,0,0,12">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox Content="Show system &amp; unmounted"
+                              Style="{StaticResource AppCheckBoxStyle}"
+                              IsChecked="{Binding ShowSystemPartitions, Mode=TwoWay}"
+                              ToolTip="Show EFI, MSR, WinRE, and unlettered partitions (encrypted/locked partitions are always shown)"
+                              Margin="0,0,12,0" />
+
+                    <Button Content="Expand All"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="9,4"
+                            FontSize="11"
+                            Command="{Binding ExpandAllDisksCommand}"
+                            Visibility="{Binding HasDisks, Converter={StaticResource BoolToVisibilityConverter}}"
+                            Margin="0,0,6,0" />
+
+                    <Button Content="Collapse All"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="9,4"
+                            FontSize="11"
+                            Command="{Binding CollapseAllDisksCommand}"
+                            Visibility="{Binding HasDisks, Converter={StaticResource BoolToVisibilityConverter}}" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Storage Drives, Partitions &amp; BitLocker"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               FontSize="18"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center" />
+                    <Border Background="#1E293B"
+                            BorderBrush="{StaticResource AppBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="8,2.5"
+                            Margin="10,0,0,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding LastRefreshedText}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold" />
+                    </Border>
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Storage KPI Strip (4 tiles) -->
+            <UniformGrid Columns="4" Margin="0,0,-10,12">
+                <Border Background="{StaticResource SurfaceCardBrush}"
+                        BorderBrush="{StaticResource AppBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="14,11"
+                        Margin="0,0,10,0">
+                    <StackPanel>
+                        <TextBlock Text="PHYSICAL DISKS" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                        <TextBlock Text="{Binding TotalDisksText}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="17" FontWeight="Bold" Margin="0,3,0,2" />
+                        <TextBlock Text="{Binding TotalDisksSubtext}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource SurfaceCardBrush}"
+                        BorderBrush="{StaticResource AppBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="14,11"
+                        Margin="0,0,10,0">
+                    <StackPanel>
+                        <TextBlock Text="TOTAL CAPACITY" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                        <TextBlock Text="{Binding TotalCapacityText}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="17" FontWeight="Bold" Margin="0,3,0,2" />
+                        <TextBlock Text="{Binding TotalCapacitySubtext}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource SurfaceCardBrush}"
+                        BorderBrush="{StaticResource AppBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="14,11"
+                        Margin="0,0,10,0">
+                    <StackPanel>
+                        <TextBlock Text="PARTITIONS" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                        <TextBlock Text="{Binding TotalPartitionsText}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="17" FontWeight="Bold" Margin="0,3,0,2" />
+                        <TextBlock Text="{Binding TotalPartitionsSubtext}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Color-coded BitLocker Overview Tile -->
+                <Border Background="{Binding OverallBitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Background}"
+                        BorderBrush="{Binding OverallBitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Border}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="14,11"
+                        Margin="0,0,10,0">
+                    <StackPanel>
+                        <TextBlock Text="BITLOCKER STATUS"
+                                   Foreground="{Binding OverallBitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Foreground}"
+                                   FontSize="10"
+                                   FontWeight="Bold"
+                                   Opacity="0.9" />
+                        <TextBlock Text="{Binding BitLockerSummaryTitle}"
+                                   Foreground="{Binding OverallBitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Foreground}"
+                                   FontSize="17"
+                                   FontWeight="Bold"
+                                   Margin="0,3,0,2" />
+                        <TextBlock Text="{Binding BitLockerSummarySubtext}"
+                                   Foreground="#E2E8F0"
+                                   FontSize="11"
+                                   Opacity="0.85"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+
+            <!-- Active Scanning Inline Banner -->
+            <Border Background="#172554"
+                    BorderBrush="#2563EB"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="14,10"
+                    Margin="0,0,0,12"
+                    Visibility="{Binding IsLoadingStorage, Converter={StaticResource BoolToVisibilityConverter}}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,6">
+                        <TextBlock DockPanel.Dock="Right"
+                                   Text="Read-Only Scan"
+                                   Foreground="#93C5FD"
+                                   FontSize="11"
+                                   FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding StorageProgressMessage}"
+                                   Foreground="#DBEAFE"
+                                   FontSize="12"
+                                   FontWeight="SemiBold" />
+                    </DockPanel>
+                    <ProgressBar IsIndeterminate="True"
+                                 Height="4"
+                                 Background="#0F172A"
+                                 Foreground="#60A5FA"
+                                 BorderThickness="0" />
+                </StackPanel>
+            </Border>
+
+            <!-- SMART Failure Alert Banner -->
+            <Border Background="#450A0A"
+                    BorderBrush="#DC2626"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="14,10"
+                    Margin="0,0,0,10"
+                    Visibility="{Binding HasSmartAlert, Converter={StaticResource BoolToVisibilityConverter}}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Left" Background="#DC2626" CornerRadius="4" Padding="7,2" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <TextBlock Text="SMART ALERT" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" />
+                    </Border>
+                    <TextBlock Text="{Binding SmartAlertMessage}"
+                               Foreground="#FECACA"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
+
+            <!-- BitLocker Technician Alert Banner -->
+            <Border Background="{Binding OverallBitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Background}"
+                    BorderBrush="{Binding OverallBitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Border}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="14,10"
+                    Margin="0,0,0,12"
+                    Visibility="{Binding HasBitLockerAlert, Converter={StaticResource BoolToVisibilityConverter}}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Left"
+                            Background="{Binding OverallBitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Border}"
+                            CornerRadius="4"
+                            Padding="7,2"
+                            Margin="0,0,10,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="BITLOCKER" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" />
+                    </Border>
+                    <TextBlock Text="{Binding BitLockerAlertMessage}"
+                               Foreground="{Binding OverallBitLockerStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Foreground}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
+
+            <!-- Physical Disk Cards (each containing its own nested partitions table) -->
+            <ItemsControl ItemsSource="{Binding Disks}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="{StaticResource SurfaceCardBrush}"
+                                BorderBrush="{StaticResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="16,14"
+                                Margin="0,0,0,12">
+                            <StackPanel>
+                                <!-- Collapsible Disk Header -->
+                                <ToggleButton Style="{StaticResource AppCollapsibleToggleStyle}"
+                                              IsChecked="{Binding IsExpanded, Mode=TwoWay}">
+                                    <DockPanel LastChildFill="True">
+                                        <!-- Right: Total Size & Allocation Summary -->
+                                        <StackPanel DockPanel.Dock="Right"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Center"
+                                                    Margin="12,0,0,0">
+                                            <TextBlock Text="{Binding TotalSizeText}"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       FontSize="17"
+                                                       FontWeight="Bold"
+                                                       HorizontalAlignment="Right" />
+                                            <TextBlock Text="{Binding AllocationSummaryText}"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       FontSize="10.5"
+                                                       HorizontalAlignment="Right" />
+                                        </StackPanel>
+
+                                        <!-- Left: Disk Index, Model & Capability Pills -->
+                                        <StackPanel VerticalAlignment="Center">
+                                            <WrapPanel VerticalAlignment="Center">
+                                                <Border Background="#1E3A8A"
+                                                        CornerRadius="4"
+                                                        Padding="7,2"
+                                                        Margin="0,0,8,3"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DiskBadgeText}"
+                                                               Foreground="#BFDBFE"
+                                                               FontSize="10.5"
+                                                               FontWeight="Bold" />
+                                                </Border>
+
+                                                <TextBlock Text="{Binding Model}"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                           FontSize="15"
+                                                           FontWeight="Bold"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,10,3" />
+
+                                                <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,5,3" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding MediaTypeText}" Foreground="#93C5FD" FontSize="10" FontWeight="SemiBold" />
+                                                </Border>
+
+                                                <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,5,3" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding BusTypeText}" Foreground="#CBD5E1" FontSize="10" FontWeight="SemiBold" />
+                                                </Border>
+
+                                                <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,5,3" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding PartitionStyleText}" Foreground="#CBD5E1" FontSize="10" FontWeight="SemiBold" />
+                                                </Border>
+
+                                                <!-- SMART OK Badge -->
+                                                <Border Background="#064E3B"
+                                                        BorderBrush="#059669"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="6,2"
+                                                        Margin="0,0,5,3"
+                                                        VerticalAlignment="Center"
+                                                        Visibility="{Binding IsHealthOk, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <TextBlock Text="SMART OK" Foreground="#6EE7B7" FontSize="10" FontWeight="Bold" />
+                                                </Border>
+
+                                                <!-- SMART Warning Badge -->
+                                                <Border Background="#450A0A"
+                                                        BorderBrush="#DC2626"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="6,2"
+                                                        Margin="0,0,5,3"
+                                                        VerticalAlignment="Center"
+                                                        Visibility="{Binding HasHealthWarning, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <TextBlock Text="SMART FAIL" Foreground="#FCA5A5" FontSize="10" FontWeight="Bold" />
+                                                </Border>
+
+                                                <!-- Temperature Badge -->
+                                                <Border Background="#0F172A"
+                                                        BorderBrush="#475569"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="6,2"
+                                                        Margin="0,0,5,3"
+                                                        VerticalAlignment="Center"
+                                                        Visibility="{Binding HasTemperature, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <TextBlock Text="{Binding TemperatureText}" Foreground="#E2E8F0" FontSize="10" FontWeight="SemiBold" />
+                                                </Border>
+
+                                                <!-- Disk-level BitLocker Presence Badge -->
+                                                <Border Background="{Binding DiskBitLockerBadgeStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Background}"
+                                                        BorderBrush="{Binding DiskBitLockerBadgeStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Border}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="6,2"
+                                                        Margin="0,0,5,3"
+                                                        VerticalAlignment="Center"
+                                                        Visibility="{Binding HasBitLocker, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <TextBlock Text="{Binding BitLockerDiskBadgeText}"
+                                                               Foreground="{Binding DiskBitLockerBadgeStatus, Converter={StaticResource BitLockerStatusToBrushConverter}, ConverterParameter=Foreground}"
+                                                               FontSize="10"
+                                                               FontWeight="Bold" />
+                                                </Border>
+                                            </WrapPanel>
+
+                                            <!-- Secondary Disk Specs Line -->
+                                            <WrapPanel Margin="0,3,0,0">
+                                                <TextBlock Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="0,0,14,0">
+                                                    <Run Text="S/N: " />
+                                                    <Run Text="{Binding SerialNumberText, Mode=OneWay}" Foreground="#CBD5E1" FontWeight="SemiBold" />
+                                                </TextBlock>
+                                                <TextBlock Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="0,0,14,0">
+                                                    <Run Text="Firmware: " />
+                                                    <Run Text="{Binding FirmwareRevisionText, Mode=OneWay}" Foreground="#CBD5E1" FontWeight="SemiBold" />
+                                                </TextBlock>
+                                                <TextBlock Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="0,0,14,0">
+                                                    <Run Text="Sector: " />
+                                                    <Run Text="{Binding SectorSizeText, Mode=OneWay}" Foreground="#CBD5E1" />
+                                                </TextBlock>
+                                                <TextBlock Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="0,0,14,0" Text="{Binding ScopeText}" />
+                                                <TextBlock Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Text="{Binding PartitionCountText}" />
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </ToggleButton>
+
+                                <!-- Visual Allocation Bar -->
+                                <ProgressBar Style="{StaticResource AppProgressBarStyle}"
+                                             Height="5"
+                                             Background="#0F172A"
+                                             Foreground="#3B82F6"
+                                             Value="{Binding AllocatedPercentage, Mode=OneWay}"
+                                             Margin="36,8,0,0"
+                                             ToolTip="{Binding AllocationSummaryText}" />
+
+                                <!-- Optional Disk Access / Layout Warning -->
+                                <TextBlock Text="{Binding StatusMessage}"
+                                           Foreground="#FCD34D"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           Margin="36,6,0,0"
+                                           Visibility="{Binding HasStatusMessage, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                <!-- Expanded Partitions Table -->
+                                <StackPanel Margin="0,12,0,0"
+                                            Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <Border Background="#0B1120"
+                                            BorderBrush="{StaticResource AppBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="7"
+                                            ClipToBounds="True"
+                                            Visibility="{Binding HasVisiblePartitions, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <StackPanel>
+                                            <!-- Table Header -->
+                                            <Border Background="#111827" Padding="12,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="72" />
+                                                        <ColumnDefinition Width="1.45*" />
+                                                        <ColumnDefinition Width="76" />
+                                                        <ColumnDefinition Width="1.55*" />
+                                                        <ColumnDefinition Width="1.35*" />
+                                                        <ColumnDefinition Width="96" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="DRIVE" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                                    <TextBlock Grid.Column="1" Text="LABEL &amp; TYPE" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                                    <TextBlock Grid.Column="2" Text="FORMAT" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                                    <TextBlock Grid.Column="3" Text="CAPACITY &amp; SPACE" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                                    <TextBlock Grid.Column="4" Text="BITLOCKER" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                                    <TextBlock Grid.Column="5" Text="STATUS" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                                </Grid>
+                                            </Border>
+
+                                            <!-- Partition Rows -->
+                                            <ItemsControl ItemsSource="{Binding VisiblePartitions}"
+                                                          ItemTemplate="{StaticResource PartitionRowTemplate}" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Empty / Filtered Message -->
+                                    <Border Background="#0F172A"
+                                            BorderBrush="#273449"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="12,10"
+                                            Visibility="{Binding HasVisiblePartitions, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                                        <TextBlock Text="{Binding EmptyPartitionsMessage}"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   FontSize="12" />
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Orphan / Unmapped Volumes (e.g., RAM disk X: in WinPE, optical, or volumes without disk extent mapping) -->
+            <Border Background="{StaticResource SurfaceCardBrush}"
+                    BorderBrush="{StaticResource AppBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="16,14"
+                    Margin="0,0,0,12"
+                    Visibility="{Binding HasOrphanPartitions, Converter={StaticResource BoolToVisibilityConverter}}">
+                <StackPanel>
+                    <TextBlock Text="Other / Unmapped Volumes"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               FontSize="14.5"
+                               FontWeight="Bold"
+                               Margin="0,0,0,3" />
+                    <TextBlock Text="Volumes without a single physical disk mapping (such as WinPE RAM disk, dynamic, optical, or virtual volumes)"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               FontSize="11"
+                               Margin="0,0,0,10" />
+                    <Border Background="#0B1120"
+                            BorderBrush="{StaticResource AppBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="7"
+                            ClipToBounds="True">
+                        <StackPanel>
+                            <Border Background="#111827" Padding="12,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72" />
+                                        <ColumnDefinition Width="1.45*" />
+                                        <ColumnDefinition Width="76" />
+                                        <ColumnDefinition Width="1.55*" />
+                                        <ColumnDefinition Width="1.35*" />
+                                        <ColumnDefinition Width="96" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="DRIVE" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                    <TextBlock Grid.Column="1" Text="LABEL &amp; TYPE" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                    <TextBlock Grid.Column="2" Text="FORMAT" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                    <TextBlock Grid.Column="3" Text="CAPACITY &amp; SPACE" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                    <TextBlock Grid.Column="4" Text="BITLOCKER" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                    <TextBlock Grid.Column="5" Text="STATUS" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" FontWeight="Bold" />
+                                </Grid>
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding OrphanPartitions}"
+                                          ItemTemplate="{StaticResource PartitionRowTemplate}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- Empty Storage State -->
+            <Border Background="{StaticResource SurfaceCardBrush}"
+                    BorderBrush="{StaticResource AppBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="22"
+                    Margin="0,0,0,12"
+                    Visibility="{Binding ShowEmptyStorageState, Converter={StaticResource BoolToVisibilityConverter}}">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="No storage disks or partitions were reported."
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               FontSize="14"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="Try running as Administrator or click Refresh All to scan again."
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               FontSize="12"
+                               HorizontalAlignment="Center"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Diagnostic Notes / Warnings -->
+            <Border Background="#111827"
+                    BorderBrush="#475569"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="14,10"
+                    Margin="0,0,0,16"
+                    Visibility="{Binding HasStorageNotices, Converter={StaticResource BoolToVisibilityConverter}}">
+                <StackPanel>
+                    <TextBlock Text="DIAGNOSTIC NOTES"
+                               Foreground="#94A3B8"
+                               FontSize="10"
+                               FontWeight="Bold"
+                               Margin="0,0,0,5" />
+                    <ItemsControl ItemsSource="{Binding StorageNotices}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding StringFormat='• {0}'}"
+                                           Foreground="#CBD5E1"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"
+                                           Margin="0,2" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- ========================================================= -->
+            <!-- 4. REGISTERED MODULES SECTION (dynamic IApplicationModule) -->
+            <!-- ========================================================= -->
             <TextBlock Text="Registered Modules"
                        Foreground="{StaticResource TextPrimaryBrush}"
                        FontSize="17"
-                       FontWeight="SemiBold"
-                       Margin="0,0,0,12" />
+                       FontWeight="Bold"
+                       Margin="0,8,0,12" />
 
             <ItemsControl ItemsSource="{Binding Modules}">
                 <ItemsControl.ItemsPanel>
