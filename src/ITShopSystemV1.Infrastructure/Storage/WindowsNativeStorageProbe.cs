@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using ITShopSystemV1.Core.Enums;
 using ITShopSystemV1.Core.Interfaces;
+using ITShopSystemV1.Core.Models;
 using Microsoft.Win32.SafeHandles;
 
 namespace ITShopSystemV1.Infrastructure.Storage;
@@ -12,6 +13,24 @@ namespace ITShopSystemV1.Infrastructure.Storage;
 /// </summary>
 public sealed class WindowsNativeStorageProbe : INativeStorageProbe
 {
+    private const uint StoragePropertyDevice = 0;
+    private const uint StoragePropertyAccessAlignment = 6;
+    private const uint StoragePropertySeekPenalty = 7;
+    private const uint StoragePropertyTrim = 8;
+    private const uint StoragePropertyDeviceTemperature = 22;
+
+    private static readonly Guid GptEfiSystem = new("C12A7328-F81F-11D2-BA4B-00A0C93EC93B");
+    private static readonly Guid GptMicrosoftReserved = new("E3C9E316-0B5C-4DB8-817D-F92DF00215AE");
+    private static readonly Guid GptBasicData = new("EBD0A0A2-B9E5-4433-87C0-68B6B72699C7");
+    private static readonly Guid GptWindowsRecovery = new("DE94BBA4-06D1-4D40-A16A-BFD50179D6AC");
+    private static readonly Guid GptLdmMetadata = new("5808C8AA-7E8F-42E0-85D2-E1E90434CFB3");
+    private static readonly Guid GptLdmData = new("AF9B60A0-1431-4F62-BC68-3311714A69AD");
+    private static readonly Guid GptStorageSpaces = new("E75CAF8F-F680-4CEE-AFA3-B001E56EFC2D");
+    private static readonly Guid GptLinuxFilesystem = new("0FC63DAF-8483-4772-8E79-3D69D8477DE4");
+    private static readonly Guid GptLinuxSwap = new("0657FD6D-A4AB-43C4-84E5-0933C84B4F4F");
+    private static readonly Guid GptAppleHfs = new("48465300-0000-11AA-AA11-00306543ECAC");
+    private static readonly Guid GptAppleApfs = new("7C3457EF-0000-11AA-AA11-00306543ECAC");
+
     private readonly IAppLogger _logger;
 
     public WindowsNativeStorageProbe(IAppLogger logger)
@@ -110,13 +129,16 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
             volumeGuidPath,
             volumeLabelBuilder,
             (uint)volumeLabelBuilder.Capacity,
-            out _,
+            out var volumeSerial,
             out _,
             out _,
             fileSystemBuilder,
             (uint)fileSystemBuilder.Capacity);
 
         var volumeInfoError = hasVolumeInfo ? 0 : Marshal.GetLastWin32Error();
+        var formattedSerial = hasVolumeInfo && volumeSerial != 0
+            ? $"{volumeSerial >> 16:X4}-{volumeSerial & 0xFFFF:X4}"
+            : string.Empty;
 
         long totalBytes = 0;
         long? freeBytes = null;
@@ -132,18 +154,20 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
             freeBytes = ClampToInt64(totalNumberOfFreeBytes);
         }
 
-        var (diskNumber, partitionNumber, partitionStyle, partitionLength) = QueryVolumeExtentsAndPartition(volumeGuidPath);
-        if (totalBytes <= 0 && partitionLength > 0)
+        var extent = QueryVolumeExtentsAndPartition(volumeGuidPath);
+        if (totalBytes <= 0 && extent.PartitionLength > 0)
         {
-            totalBytes = partitionLength;
+            totalBytes = extent.PartitionLength;
         }
 
+        var isBitLockerLocked = !hasVolumeInfo && volumeInfoError == NativeStorageMethods.ErrorFveLockedVolume;
         var isAccessible = hasVolumeInfo || hasFreeSpace;
         var accessibilityNote = string.Empty;
         if (!isAccessible)
         {
             accessibilityNote = volumeInfoError switch
             {
+                NativeStorageMethods.ErrorFveLockedVolume => "Volume is locked by BitLocker Drive Encryption",
                 NativeStorageMethods.ErrorAccessDenied => "Access denied to volume",
                 NativeStorageMethods.ErrorNotReady => "Device is not ready",
                 0 => "Volume is not readable",
@@ -155,20 +179,37 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
             accessibilityNote = "No drive letter assigned (accessible via Volume GUID)";
         }
 
+        BitLockerVolumeInfo? preDetectedBitLocker = isBitLockerLocked
+            ? new BitLockerVolumeInfo
+            {
+                Status = BitLockerStatus.Locked,
+                LockStatusText = "Locked",
+                DetectionSource = "Win32 Volume API",
+                Details = "Volume returned FVE_E_LOCKED_VOLUME (locked by BitLocker)."
+            }
+            : null;
+
         return new NativeVolumeSnapshot
         {
             VolumeGuidPath = volumeGuidPath,
             MountPaths = mountPaths,
             VolumeLabel = hasVolumeInfo ? volumeLabelBuilder.ToString() : string.Empty,
             FileSystem = hasVolumeInfo ? fileSystemBuilder.ToString() : string.Empty,
+            VolumeSerialNumber = formattedSerial,
             TotalSizeBytes = totalBytes,
             FreeSpaceBytes = freeBytes,
-            DiskNumber = diskNumber,
-            PartitionNumber = partitionNumber,
-            PartitionStyle = partitionStyle,
+            StartingOffsetBytes = extent.StartingOffset,
+            DiskNumber = extent.DiskNumber,
+            PartitionNumber = extent.PartitionNumber,
+            PartitionStyle = extent.PartitionStyle,
+            PartitionTypeName = extent.PartitionTypeName,
+            GptPartitionName = extent.GptPartitionName,
+            IsActiveBootPartition = extent.IsActiveBootPartition,
+            IsSystemOrReserved = extent.IsSystemOrReserved,
             IsRemovable = isRemovable,
             IsAccessible = isAccessible,
-            AccessibilityNote = accessibilityNote
+            AccessibilityNote = accessibilityNote,
+            BitLocker = preDetectedBitLocker
         };
     }
 
@@ -209,17 +250,17 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
             .ToArray();
     }
 
-    private static (int? DiskNumber, int? PartitionNumber, PartitionTableStyle PartitionStyle, long PartitionLength)
-        QueryVolumeExtentsAndPartition(string volumeGuidPath)
+    private static VolumeExtentMetadata QueryVolumeExtentsAndPartition(string volumeGuidPath)
     {
         var devicePath = volumeGuidPath.TrimEnd('\\');
         using var handle = OpenReadOnlyMetadataHandle(devicePath);
         if (handle.IsInvalid)
         {
-            return (null, null, PartitionTableStyle.Unknown, 0);
+            return VolumeExtentMetadata.Empty;
         }
 
         int? diskNumber = null;
+        long? extentStartingOffset = null;
         var extentBuffer = new byte[1024];
         if (NativeStorageMethods.DeviceIoControl(
                 handle,
@@ -235,12 +276,21 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
             if (extentCount >= 1)
             {
                 diskNumber = unchecked((int)BitConverter.ToUInt32(extentBuffer, 8));
+                if (extentBytes >= 24)
+                {
+                    extentStartingOffset = BitConverter.ToInt64(extentBuffer, 16);
+                }
             }
         }
 
         int? partitionNumber = null;
         var partitionStyle = PartitionTableStyle.Unknown;
         long partitionLength = 0;
+        long? startingOffset = extentStartingOffset;
+        var partitionTypeName = string.Empty;
+        var gptName = string.Empty;
+        var isActiveBoot = false;
+        var isSystemOrReserved = false;
 
         var partBuffer = new byte[256];
         if (NativeStorageMethods.DeviceIoControl(
@@ -254,15 +304,28 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
                 IntPtr.Zero) && partBytes >= 28)
         {
             partitionStyle = MapPartitionStyle(BitConverter.ToInt32(partBuffer, 0));
+            startingOffset = BitConverter.ToInt64(partBuffer, 8);
             partitionLength = BitConverter.ToInt64(partBuffer, 16);
             var number = BitConverter.ToUInt32(partBuffer, 24);
             if (number > 0)
             {
                 partitionNumber = unchecked((int)number);
             }
+
+            (partitionTypeName, gptName, isActiveBoot, isSystemOrReserved) =
+                ParsePartitionTypeMetadata(partBuffer, 0, (int)partBytes, partitionStyle);
         }
 
-        return (diskNumber, partitionNumber, partitionStyle, partitionLength);
+        return new VolumeExtentMetadata(
+            diskNumber,
+            partitionNumber,
+            partitionStyle,
+            partitionLength,
+            startingOffset,
+            partitionTypeName,
+            gptName,
+            isActiveBoot,
+            isSystemOrReserved);
     }
 
     private NativeDiskSnapshot? TryInspectPhysicalDisk(int diskNumber)
@@ -286,7 +349,11 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
             return null;
         }
 
-        var (model, serial, busType, isRemovable) = QueryStorageDescriptor(handle);
+        var (model, serial, firmware, busType, isRemovable) = QueryStorageDescriptor(handle);
+        var mediaType = QueryMediaType(handle, busType, isRemovable);
+        var (logicalSector, physicalSector) = QuerySectorSizes(handle);
+        var temperature = QueryTemperatureCelsius(handle);
+        var smartPredictFailure = TryQuerySmartPredictFailure(devicePath);
         var totalSizeBytes = QueryDiskLength(handle);
         var (style, partitions, layoutStatus) = QueryDriveLayout(handle, diskNumber);
 
@@ -295,9 +362,15 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
             DiskNumber = diskNumber,
             Model = string.IsNullOrWhiteSpace(model) ? $"PhysicalDrive{diskNumber}" : model,
             SerialNumber = serial,
+            FirmwareRevision = firmware,
             BusType = busType,
+            MediaType = mediaType,
             PartitionStyle = style,
             TotalSizeBytes = totalSizeBytes,
+            LogicalSectorSizeBytes = logicalSector,
+            PhysicalSectorSizeBytes = physicalSector,
+            SmartPredictFailure = smartPredictFailure,
+            TemperatureCelsius = temperature,
             IsRemovable = isRemovable,
             IsAccessible = true,
             StatusMessage = layoutStatus,
@@ -305,9 +378,10 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
         };
     }
 
-    private static (string Model, string Serial, StorageBusType BusType, bool IsRemovable) QueryStorageDescriptor(SafeFileHandle handle)
+    private static (string Model, string Serial, string Firmware, StorageBusType BusType, bool IsRemovable)
+        QueryStorageDescriptor(SafeFileHandle handle)
     {
-        var query = new byte[12];
+        var query = BuildStoragePropertyQuery(StoragePropertyDevice);
         var output = new byte[2048];
         if (!NativeStorageMethods.DeviceIoControl(
                 handle,
@@ -319,21 +393,166 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
                 out var returned,
                 IntPtr.Zero) || returned < 32)
         {
-            return (string.Empty, string.Empty, StorageBusType.Unknown, false);
+            return (string.Empty, string.Empty, string.Empty, StorageBusType.Unknown, false);
         }
 
         var isRemovable = output[10] != 0;
         var vendorOffset = BitConverter.ToUInt32(output, 12);
         var productOffset = BitConverter.ToUInt32(output, 16);
+        var revisionOffset = BitConverter.ToUInt32(output, 20);
         var serialOffset = BitConverter.ToUInt32(output, 24);
         var busRaw = BitConverter.ToUInt32(output, 28);
 
-        var vendor = ReadNullTerminatedAscii(output, vendorOffset, (int)returned);
-        var product = ReadNullTerminatedAscii(output, productOffset, (int)returned);
-        var serial = ReadNullTerminatedAscii(output, serialOffset, (int)returned);
+        var vendor = ReadPrintableAscii(output, vendorOffset, (int)returned);
+        var product = ReadPrintableAscii(output, productOffset, (int)returned);
+        var revision = ReadPrintableAscii(output, revisionOffset, (int)returned);
+        var serial = ReadPrintableAscii(output, serialOffset, (int)returned);
 
-        var combinedModel = string.Join(" ", new[] { vendor, product }.Where(s => !string.IsNullOrWhiteSpace(s))).Trim();
-        return (combinedModel, serial, MapBusType(busRaw), isRemovable);
+        var combinedModel = CombineVendorAndProduct(vendor, product);
+        return (combinedModel, serial, revision, MapBusType(busRaw), isRemovable);
+    }
+
+    private static StorageMediaType QueryMediaType(SafeFileHandle handle, StorageBusType busType, bool isRemovable)
+    {
+        if (busType == StorageBusType.Nvme)
+        {
+            return StorageMediaType.NvmeSsd;
+        }
+
+        if (busType == StorageBusType.Virtual)
+        {
+            return StorageMediaType.Virtual;
+        }
+
+        if (isRemovable)
+        {
+            return StorageMediaType.Removable;
+        }
+
+        // StorageDeviceSeekPenaltyProperty (PropertyId = 7) -> DEVICE_SEEK_PENALTY_DESCRIPTOR
+        var seekQuery = BuildStoragePropertyQuery(StoragePropertySeekPenalty);
+        var seekOutput = new byte[16];
+        if (NativeStorageMethods.DeviceIoControl(
+                handle,
+                NativeStorageMethods.IoctlStorageQueryProperty,
+                seekQuery,
+                (uint)seekQuery.Length,
+                seekOutput,
+                (uint)seekOutput.Length,
+                out var seekReturned,
+                IntPtr.Zero) && seekReturned >= 9)
+        {
+            return seekOutput[8] == 0 ? StorageMediaType.Ssd : StorageMediaType.Hdd;
+        }
+
+        // Secondary hint: StorageDeviceTrimProperty (PropertyId = 8) -> DEVICE_TRIM_DESCRIPTOR
+        var trimQuery = BuildStoragePropertyQuery(StoragePropertyTrim);
+        var trimOutput = new byte[16];
+        if (NativeStorageMethods.DeviceIoControl(
+                handle,
+                NativeStorageMethods.IoctlStorageQueryProperty,
+                trimQuery,
+                (uint)trimQuery.Length,
+                trimOutput,
+                (uint)trimOutput.Length,
+                out var trimReturned,
+                IntPtr.Zero) && trimReturned >= 9 && trimOutput[8] != 0)
+        {
+            return StorageMediaType.Ssd;
+        }
+
+        return StorageMediaType.Unknown;
+    }
+
+    private static (int? LogicalBytes, int? PhysicalBytes) QuerySectorSizes(SafeFileHandle handle)
+    {
+        var query = BuildStoragePropertyQuery(StoragePropertyAccessAlignment);
+        var output = new byte[32];
+        if (!NativeStorageMethods.DeviceIoControl(
+                handle,
+                NativeStorageMethods.IoctlStorageQueryProperty,
+                query,
+                (uint)query.Length,
+                output,
+                (uint)output.Length,
+                out var returned,
+                IntPtr.Zero) || returned < 24)
+        {
+            return (null, null);
+        }
+
+        var logical = BitConverter.ToUInt32(output, 16);
+        var physical = BitConverter.ToUInt32(output, 20);
+        int? logicalResult = logical is >= 512 and <= 65536 ? (int)logical : null;
+        int? physicalResult = physical is >= 512 and <= 65536 ? (int)physical : null;
+        return (logicalResult, physicalResult);
+    }
+
+    private static int? QueryTemperatureCelsius(SafeFileHandle handle)
+    {
+        var query = BuildStoragePropertyQuery(StoragePropertyDeviceTemperature);
+        var output = new byte[128];
+        if (!NativeStorageMethods.DeviceIoControl(
+                handle,
+                NativeStorageMethods.IoctlStorageQueryProperty,
+                query,
+                (uint)query.Length,
+                output,
+                (uint)output.Length,
+                out var returned,
+                IntPtr.Zero) || returned < 28)
+        {
+            return null;
+        }
+
+        var infoCount = BitConverter.ToUInt16(output, 12);
+        if (infoCount < 1)
+        {
+            return null;
+        }
+
+        var celsius = BitConverter.ToInt16(output, 26);
+        return celsius is >= 1 and <= 115 ? celsius : null;
+    }
+
+    private static bool? TryQuerySmartPredictFailure(string devicePath)
+    {
+        try
+        {
+            using var readHandle = NativeStorageMethods.CreateFileW(
+                devicePath,
+                NativeStorageMethods.GenericRead,
+                NativeStorageMethods.FileShareRead | NativeStorageMethods.FileShareWrite | NativeStorageMethods.FileShareDelete,
+                IntPtr.Zero,
+                NativeStorageMethods.OpenExisting,
+                0,
+                IntPtr.Zero);
+
+            if (readHandle.IsInvalid)
+            {
+                return null;
+            }
+
+            var output = new byte[516];
+            if (NativeStorageMethods.DeviceIoControl(
+                    readHandle,
+                    NativeStorageMethods.IoctlStoragePredictFailure,
+                    null,
+                    0,
+                    output,
+                    (uint)output.Length,
+                    out var returned,
+                    IntPtr.Zero) && returned >= 4)
+            {
+                return BitConverter.ToUInt32(output, 0) != 0;
+            }
+        }
+        catch
+        {
+            // SMART predict failure is optional and unsupported on many USB bridges / virtual disks.
+        }
+
+        return null;
     }
 
     private static long QueryDiskLength(SafeFileHandle handle)
@@ -403,17 +622,96 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
                 continue;
             }
 
+            var (typeName, gptName, isActiveBoot, isSystemOrReserved) =
+                ParsePartitionTypeMetadata(buffer, offset, (int)returned, entryStyle);
+
             list.Add(new NativeDiskPartitionSnapshot
             {
                 DiskNumber = diskNumber,
                 PartitionNumber = unchecked((int)partitionNumber),
                 StartingOffset = startingOffset,
                 PartitionLengthBytes = partitionLength,
-                PartitionStyle = entryStyle
+                PartitionStyle = entryStyle,
+                PartitionTypeName = typeName,
+                GptPartitionName = gptName,
+                IsActiveBootPartition = isActiveBoot,
+                IsSystemOrReserved = isSystemOrReserved
             });
         }
 
         return (style, list, string.Empty);
+    }
+
+    private static (string TypeName, string GptName, bool IsActiveBoot, bool IsSystemOrReserved)
+        ParsePartitionTypeMetadata(byte[] buffer, int entryOffset, int validLength, PartitionTableStyle style)
+    {
+        if (style == PartitionTableStyle.Gpt && entryOffset + 48 <= validLength)
+        {
+            var typeGuid = new Guid(buffer.AsSpan(entryOffset + 32, 16));
+            var (name, isSystem) = MapGptPartitionType(typeGuid);
+
+            var gptLabel = string.Empty;
+            if (entryOffset + 144 <= validLength)
+            {
+                var rawName = Encoding.Unicode.GetString(buffer, entryOffset + 72, 72);
+                var nullIdx = rawName.IndexOf('\0');
+                gptLabel = (nullIdx >= 0 ? rawName[..nullIdx] : rawName).Trim();
+            }
+
+            return (name, gptLabel, typeGuid == GptEfiSystem, isSystem);
+        }
+
+        if (style == PartitionTableStyle.Mbr && entryOffset + 35 <= validLength)
+        {
+            var mbrType = buffer[entryOffset + 32];
+            var bootIndicator = buffer[entryOffset + 33] != 0;
+            var (name, isSystem) = MapMbrPartitionType(mbrType);
+            return (name, string.Empty, bootIndicator, isSystem);
+        }
+
+        return (string.Empty, string.Empty, false, false);
+    }
+
+    private static (string Name, bool IsSystemOrReserved) MapGptPartitionType(Guid typeGuid)
+    {
+        if (typeGuid == GptEfiSystem) return ("EFI System (ESP)", true);
+        if (typeGuid == GptMicrosoftReserved) return ("Microsoft Reserved (MSR)", true);
+        if (typeGuid == GptBasicData) return ("Basic Data", false);
+        if (typeGuid == GptWindowsRecovery) return ("Windows Recovery (WinRE)", true);
+        if (typeGuid == GptLdmMetadata) return ("Dynamic Disk Metadata (LDM)", true);
+        if (typeGuid == GptLdmData) return ("Dynamic Disk Data (LDM)", false);
+        if (typeGuid == GptStorageSpaces) return ("Storage Spaces", false);
+        if (typeGuid == GptLinuxFilesystem) return ("Linux Filesystem", false);
+        if (typeGuid == GptLinuxSwap) return ("Linux Swap", true);
+        if (typeGuid == GptAppleHfs) return ("Apple HFS+", false);
+        if (typeGuid == GptAppleApfs) return ("Apple APFS", false);
+        return (typeGuid == Guid.Empty ? string.Empty : "GPT Partition", false);
+    }
+
+    private static (string Name, bool IsSystemOrReserved) MapMbrPartitionType(byte mbrType) => mbrType switch
+    {
+        0x07 => ("NTFS / exFAT", false),
+        0x0B or 0x0C => ("FAT32", false),
+        0x06 or 0x0E => ("FAT16", false),
+        0x01 => ("FAT12", false),
+        0x05 or 0x0F => ("Extended Partition", true),
+        0x17 => ("Hidden NTFS", false),
+        0x27 => ("Windows Recovery (WinRE)", true),
+        0x42 => ("Dynamic Disk (LDM)", false),
+        0x82 => ("Linux Swap", true),
+        0x83 => ("Linux Filesystem", false),
+        0xEE => ("GPT Protective", true),
+        0xEF => ("EFI System", true),
+        0x00 => (string.Empty, false),
+        _ => ($"MBR (0x{mbrType:X2})", false)
+    };
+
+    private static byte[] BuildStoragePropertyQuery(uint propertyId)
+    {
+        var query = new byte[12];
+        BitConverter.GetBytes(propertyId).CopyTo(query, 0);
+        // QueryType at offset 4 remains 0 (PropertyStandardQuery).
+        return query;
     }
 
     private static SafeFileHandle OpenReadOnlyMetadataHandle(string devicePath)
@@ -428,7 +726,24 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
             IntPtr.Zero);
     }
 
-    private static string ReadNullTerminatedAscii(byte[] buffer, uint offset, int validLength)
+    private static string CombineVendorAndProduct(string vendor, string product)
+    {
+        if (string.IsNullOrWhiteSpace(vendor))
+        {
+            return product;
+        }
+
+        if (string.IsNullOrWhiteSpace(product))
+        {
+            return vendor;
+        }
+
+        return product.StartsWith(vendor, StringComparison.OrdinalIgnoreCase)
+            ? product
+            : $"{vendor} {product}".Trim();
+    }
+
+    private static string ReadPrintableAscii(byte[] buffer, uint offset, int validLength)
     {
         if (offset == 0 || offset >= validLength)
         {
@@ -442,7 +757,17 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
             end++;
         }
 
-        return Encoding.ASCII.GetString(buffer, start, end - start).Trim();
+        var raw = Encoding.ASCII.GetString(buffer, start, end - start);
+        var sb = new StringBuilder(raw.Length);
+        foreach (var ch in raw)
+        {
+            if (ch is >= ' ' and <= '~')
+            {
+                sb.Append(ch);
+            }
+        }
+
+        return sb.ToString().Trim();
     }
 
     private static PartitionTableStyle MapPartitionStyle(int value) => value switch
@@ -472,4 +797,27 @@ public sealed class WindowsNativeStorageProbe : INativeStorageProbe
         string.IsNullOrWhiteSpace(path)
             ? string.Empty
             : (path.EndsWith('\\') ? path : path + "\\");
+
+    private readonly record struct VolumeExtentMetadata(
+        int? DiskNumber,
+        int? PartitionNumber,
+        PartitionTableStyle PartitionStyle,
+        long PartitionLength,
+        long? StartingOffset,
+        string PartitionTypeName,
+        string GptPartitionName,
+        bool IsActiveBootPartition,
+        bool IsSystemOrReserved)
+    {
+        public static VolumeExtentMetadata Empty => new(
+            null,
+            null,
+            PartitionTableStyle.Unknown,
+            0,
+            null,
+            string.Empty,
+            string.Empty,
+            false,
+            false);
+    }
 }

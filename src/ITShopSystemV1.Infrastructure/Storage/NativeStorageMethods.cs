@@ -18,6 +18,7 @@ internal sealed class SafeVolumeFindHandle : SafeHandleZeroOrMinusOneIsInvalid
 
 internal static partial class NativeStorageMethods
 {
+    internal const uint GenericRead = 0x80000000;
     internal const uint FileShareRead = 0x00000001;
     internal const uint FileShareWrite = 0x00000002;
     internal const uint FileShareDelete = 0x00000004;
@@ -29,12 +30,14 @@ internal static partial class NativeStorageMethods
     internal const uint IoctlDiskGetPartitionInfoEx = 0x00070048;
     internal const uint IoctlDiskGetDriveLayoutEx = 0x00070050;
     internal const uint IoctlDiskGetLengthInfo = 0x0007405C;
+    internal const uint IoctlStoragePredictFailure = 0x002D1100;
     internal const uint IoctlStorageQueryProperty = 0x002D1400;
     internal const uint IoctlVolumeGetVolumeDiskExtents = 0x00560000;
 
     internal const int ErrorAccessDenied = 5;
     internal const int ErrorNotReady = 21;
     internal const int ErrorMoreData = 234;
+    internal const int ErrorFveLockedVolume = unchecked((int)0x80310000);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern SafeVolumeFindHandle FindFirstVolumeW(
@@ -103,5 +106,22 @@ internal static partial class NativeStorageMethods
         byte[]? lpOutBuffer,
         uint nOutBufferSize,
         out uint lpBytesReturned,
+        IntPtr lpOverlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetFilePointerEx(
+        SafeFileHandle hFile,
+        long liDistanceToMove,
+        out long lpNewFilePointer,
+        uint dwMoveMethod);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool ReadFile(
+        SafeFileHandle hFile,
+        [Out] byte[] lpBuffer,
+        uint nNumberOfBytesToRead,
+        out uint lpNumberOfBytesRead,
         IntPtr lpOverlapped);
 }

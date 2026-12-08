@@ -185,4 +185,125 @@ public sealed class StorageDiscoveryServiceTests
         var result = await service.DiscoverStorageAsync(cancellationToken: cts.Token);
         Assert.True(result.WasCancelled);
     }
+
+    private sealed class StubBitLockerProbe(IReadOnlyDictionary<string, BitLockerVolumeInfo> map) : IBitLockerProbe
+    {
+        public IReadOnlyDictionary<string, BitLockerVolumeInfo> ProbePartitions(
+            IReadOnlyList<StoragePartition> partitions,
+            IReadOnlyList<NativeDiskSnapshot> disks,
+            CancellationToken cancellationToken) => map;
+    }
+
+    [Fact]
+    public async Task DiscoverStorageAsync_PropagatesExtendedDiskMetadata_AndBitLockerStatus()
+    {
+        const string volGuid = @"\\?\Volume{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\";
+        var expectedPartId = $"disk0-part2-{volGuid}";
+
+        var volumes = new List<NativeVolumeSnapshot>
+        {
+            new()
+            {
+                VolumeGuidPath = volGuid,
+                MountPaths = [@"C:\"],
+                VolumeLabel = "Windows",
+                FileSystem = "NTFS",
+                VolumeSerialNumber = "ABCD-1234",
+                TotalSizeBytes = 500_000_000_000,
+                FreeSpaceBytes = 200_000_000_000,
+                DiskNumber = 0,
+                PartitionNumber = 2,
+                PartitionStyle = PartitionTableStyle.Gpt,
+                IsAccessible = true
+            }
+        };
+
+        var disks = new List<NativeDiskSnapshot>
+        {
+            new()
+            {
+                DiskNumber = 0,
+                Model = "Samsung 990 PRO 1TB",
+                SerialNumber = "S73WNJ0T000001",
+                FirmwareRevision = "4B2QJXD7",
+                BusType = StorageBusType.Nvme,
+                MediaType = StorageMediaType.NvmeSsd,
+                PartitionStyle = PartitionTableStyle.Gpt,
+                TotalSizeBytes = 1_000_000_000_000,
+                LogicalSectorSizeBytes = 512,
+                PhysicalSectorSizeBytes = 4096,
+                SmartPredictFailure = false,
+                TemperatureCelsius = 37,
+                IsAccessible = true,
+                Partitions =
+                [
+                    new NativeDiskPartitionSnapshot
+                    {
+                        DiskNumber = 0,
+                        PartitionNumber = 1,
+                        StartingOffset = 1_048_576,
+                        PartitionLengthBytes = 104_857_600,
+                        PartitionStyle = PartitionTableStyle.Gpt,
+                        PartitionTypeName = "EFI System (ESP)",
+                        IsSystemOrReserved = true,
+                        IsActiveBootPartition = true
+                    },
+                    new NativeDiskPartitionSnapshot
+                    {
+                        DiskNumber = 0,
+                        PartitionNumber = 2,
+                        StartingOffset = 105_906_176,
+                        PartitionLengthBytes = 500_000_000_000,
+                        PartitionStyle = PartitionTableStyle.Gpt,
+                        PartitionTypeName = "Basic Data",
+                        GptPartitionName = "Basic data partition"
+                    }
+                ]
+            }
+        };
+
+        var bitLockerMap = new Dictionary<string, BitLockerVolumeInfo>
+        {
+            [expectedPartId] = new()
+            {
+                Status = BitLockerStatus.Protected,
+                EncryptionMethod = "XTS-AES 128",
+                EncryptionPercentage = 100.0,
+                KeyProtectors = ["TPM"]
+            },
+            ["disk0-part1-unmounted"] = new()
+            {
+                Status = BitLockerStatus.NotApplicable
+            }
+        };
+
+        var service = new StorageDiscoveryService(
+            new StubNativeStorageProbe(volumes, disks),
+            new CapturingLogger(),
+            new StubBitLockerProbe(bitLockerMap));
+
+        var result = await service.DiscoverStorageAsync();
+        var disk = Assert.Single(result.Disks);
+        Assert.Equal("4B2QJXD7", disk.FirmwareRevision);
+        Assert.Equal(StorageMediaType.NvmeSsd, disk.MediaType);
+        Assert.Equal(512, disk.LogicalSectorSizeBytes);
+        Assert.Equal(4096, disk.PhysicalSectorSizeBytes);
+        Assert.False(disk.SmartPredictFailure);
+        Assert.Equal(37, disk.TemperatureCelsius);
+        Assert.True(disk.HasBitLockerPartition);
+        Assert.False(disk.HasLockedBitLockerPartition);
+
+        var cPart = result.Partitions.Single(p => p.DriveLetter == "C:");
+        Assert.Equal("Basic Data", cPart.PartitionTypeName);
+        Assert.Equal("ABCD-1234", cPart.VolumeSerialNumber);
+        Assert.Equal(105_906_176, cPart.StartingOffsetBytes);
+        Assert.Equal(BitLockerStatus.Protected, cPart.BitLockerStatus);
+        Assert.Equal(300_000_000_000, cPart.UsedSpaceBytes);
+
+        var efiPart = result.Partitions.Single(p => p.PartitionNumber == 1);
+        Assert.True(efiPart.IsSystemOrReserved);
+        Assert.True(efiPart.IsActiveBootPartition);
+        Assert.Equal("EFI System (ESP)", efiPart.PartitionTypeName);
+        Assert.Equal(BitLockerStatus.NotApplicable, efiPart.BitLockerStatus);
+    }
 }
