@@ -29,6 +29,7 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
     private IReadOnlyList<PartitionDisplayItem> _allOrphanPartitions = Array.Empty<PartitionDisplayItem>();
 
     private SystemHardwareInfo _hardwareInfo;
+    private bool _isDetailedView;
     private bool _isLoadingStorage;
     private bool _hasCompletedStorageScan;
     private string _storageProgressMessage = "Preparing storage scan...";
@@ -37,6 +38,9 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
 
     private string _totalDisksText = "—";
     private string _totalDisksSubtext = "Scanning physical drives...";
+    private string _compactPhysicalDisksSummary = "Scanning...";
+    private string _compactFreeSpaceHint = string.Empty;
+    private string _compactOrphanSummaryText = string.Empty;
     private string _totalCapacityText = "—";
     private string _totalCapacitySubtext = "Calculating capacity...";
     private string _totalPartitionsText = "—";
@@ -123,6 +127,9 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
 
         ExpandAllDisksCommand = new RelayCommand(() => SetAllDisksExpanded(true), () => HasDisks);
         CollapseAllDisksCommand = new RelayCommand(() => SetAllDisksExpanded(false), () => HasDisks);
+        ShowSummaryViewCommand = new RelayCommand(() => IsDetailedView = false);
+        ShowDetailedViewCommand = new RelayCommand(() => IsDetailedView = true);
+        ToggleViewModeCommand = new RelayCommand(() => IsDetailedView = !IsDetailedView);
     }
 
     public string ApplicationName => AppConstants.ApplicationName;
@@ -232,8 +239,93 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
 
     public bool HasSerialNumber => !string.IsNullOrWhiteSpace(HardwareInfo.SerialNumber);
     public bool IsSecureBootEnabled => HardwareInfo.SecureBootEnabled == true;
+    public bool IsSecureBootDisabled => HardwareInfo.SecureBootEnabled == false;
     public bool HasSecureBootState => HardwareInfo.SecureBootEnabled.HasValue;
     public bool HasMemoryInfo => HardwareInfo.TotalPhysicalMemoryBytes > 0;
+
+    /// <summary>
+    /// Controls whether the Home screen shows full technical details (true) or the default compact summary cards (false).
+    /// </summary>
+    public bool IsDetailedView
+    {
+        get => _isDetailedView;
+        set
+        {
+            if (SetProperty(ref _isDetailedView, value))
+            {
+                OnPropertyChanged(nameof(IsSummaryView));
+            }
+        }
+    }
+
+    public bool IsSummaryView
+    {
+        get => !_isDetailedView;
+        set => IsDetailedView = !value;
+    }
+
+    public string CompactRamFreeHint =>
+        HardwareInfo.TotalPhysicalMemoryBytes > 0 && HardwareInfo.AvailablePhysicalMemoryBytes.HasValue
+            ? $"{StoragePartition.FormatSize(HardwareInfo.AvailablePhysicalMemoryBytes.Value)} free"
+            : string.Empty;
+
+    public bool HasCompactRamFreeHint => !string.IsNullOrWhiteSpace(CompactRamFreeHint);
+
+    public string CompactBiosFooterText
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(HardwareInfo.BiosVersion))
+            {
+                parts.Add($"BIOS {HardwareInfo.BiosVersion}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(HardwareInfo.SerialNumber))
+            {
+                parts.Add($"S/N {HardwareInfo.SerialNumber}");
+            }
+
+            return string.Join("  •  ", parts);
+        }
+    }
+
+    public bool HasCompactBiosFooter => !string.IsNullOrWhiteSpace(CompactBiosFooterText);
+
+    public string CompactPhysicalDisksSummary
+    {
+        get => _compactPhysicalDisksSummary;
+        private set => SetProperty(ref _compactPhysicalDisksSummary, value);
+    }
+
+    public string CompactFreeSpaceHint
+    {
+        get => _compactFreeSpaceHint;
+        private set
+        {
+            if (SetProperty(ref _compactFreeSpaceHint, value))
+            {
+                OnPropertyChanged(nameof(HasCompactFreeSpaceHint));
+            }
+        }
+    }
+
+    public bool HasCompactFreeSpaceHint => !string.IsNullOrWhiteSpace(CompactFreeSpaceHint);
+
+    public string CompactOrphanSummaryText
+    {
+        get => _compactOrphanSummaryText;
+        private set
+        {
+            if (SetProperty(ref _compactOrphanSummaryText, value))
+            {
+                OnPropertyChanged(nameof(HasCompactOrphanSummary));
+            }
+        }
+    }
+
+    public bool HasCompactOrphanSummary => !string.IsNullOrWhiteSpace(CompactOrphanSummaryText);
+
     public string SecureBootBadgeText => HardwareInfo.SecureBootEnabled switch
     {
         true => "Secure Boot On",
@@ -281,6 +373,8 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
             {
                 CancelRefreshCommand.RaiseCanExecuteChanged();
                 OnPropertyChanged(nameof(ShowEmptyStorageState));
+                OnPropertyChanged(nameof(ShowCompactDiskPlaceholder));
+                OnPropertyChanged(nameof(CompactDiskPlaceholderText));
             }
         }
     }
@@ -293,6 +387,8 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
             if (SetProperty(ref _hasCompletedStorageScan, value))
             {
                 OnPropertyChanged(nameof(ShowEmptyStorageState));
+                OnPropertyChanged(nameof(ShowCompactDiskPlaceholder));
+                OnPropertyChanged(nameof(CompactDiskPlaceholderText));
             }
         }
     }
@@ -301,6 +397,12 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
     public bool HasOrphanPartitions => OrphanPartitions.Count > 0;
     public bool HasStorageNotices => StorageNotices.Count > 0;
     public bool ShowEmptyStorageState => HasCompletedStorageScan && !IsLoadingStorage && !HasDisks && !HasOrphanPartitions;
+    public bool ShowCompactDiskPlaceholder => !HasDisks && (IsLoadingStorage || !HasCompactOrphanSummary);
+    public string CompactDiskPlaceholderText => IsLoadingStorage
+        ? "Scanning physical disks and BitLocker status..."
+        : (HasCompletedStorageScan
+            ? "No physical disks were reported. Try Refresh or run as Administrator."
+            : "Storage scan not completed. Click Refresh to scan.");
 
     public string StorageProgressMessage
     {
@@ -428,6 +530,9 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
     public RelayCommand CopyValueCommand { get; }
     public RelayCommand ExpandAllDisksCommand { get; }
     public RelayCommand CollapseAllDisksCommand { get; }
+    public RelayCommand ShowSummaryViewCommand { get; }
+    public RelayCommand ShowDetailedViewCommand { get; }
+    public RelayCommand ToggleViewModeCommand { get; }
 
     public Task OnNavigatedToAsync(object? parameter = null, CancellationToken cancellationToken = default)
     {
@@ -604,6 +709,10 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
                 if (result.WasCancelled)
                 {
                     StorageProgressMessage = "Storage scan cancelled.";
+                    if (_lastStorageResult is null)
+                    {
+                        CompactPhysicalDisksSummary = "Scan cancelled";
+                    }
                     return;
                 }
 
@@ -617,7 +726,14 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
         {
             if (generation == Volatile.Read(ref _scanGeneration))
             {
-                RunOnUiThread(() => StorageProgressMessage = "Storage scan cancelled.");
+                RunOnUiThread(() =>
+                {
+                    StorageProgressMessage = "Storage scan cancelled.";
+                    if (_lastStorageResult is null)
+                    {
+                        CompactPhysicalDisksSummary = "Scan cancelled";
+                    }
+                });
             }
         }
         catch (Exception ex)
@@ -631,6 +747,11 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
                     StorageNotices.Add($"Storage scan error: {ex.Message}");
                     OnPropertyChanged(nameof(HasStorageNotices));
                     StorageProgressMessage = "Storage scan failed.";
+                    if (_lastStorageResult is null)
+                    {
+                        CompactPhysicalDisksSummary = "Unavailable (scan failed)";
+                        BitLockerSummaryTitle = "Unavailable";
+                    }
                     HasCompletedStorageScan = true;
                 });
             }
@@ -671,6 +792,8 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
 
         OnPropertyChanged(nameof(HasDisks));
         OnPropertyChanged(nameof(ShowEmptyStorageState));
+        OnPropertyChanged(nameof(ShowCompactDiskPlaceholder));
+        OnPropertyChanged(nameof(CompactDiskPlaceholderText));
         ExpandAllDisksCommand.RaiseCanExecuteChanged();
         CollapseAllDisksCommand.RaiseCanExecuteChanged();
     }
@@ -683,6 +806,7 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
         if (diskCount == 0)
         {
             TotalDisksSubtext = "No physical disks reported";
+            CompactPhysicalDisksSummary = "0 disks : 0 HDD, 0 SSD, 0 NVMe";
         }
         else
         {
@@ -697,6 +821,8 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
             {
                 TotalDisksSubtext = $"{removableCount} removable drive(s)";
             }
+
+            CompactPhysicalDisksSummary = BuildCompactDiskBreakdown(result.Disks);
         }
 
         // Total Capacity KPI
@@ -735,6 +861,23 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
         TotalCapacitySubtext = hasFreeMetrics
             ? $"{StoragePartition.FormatSize(totalFreeBytes)} free across mounted volumes"
             : "Mounted free space unavailable";
+        CompactFreeSpaceHint = hasFreeMetrics
+            ? $"{StoragePartition.FormatSize(totalFreeBytes)} free"
+            : string.Empty;
+
+        var mappedNumbers = result.Disks.Select(d => d.DiskNumber).ToHashSet();
+        var orphanVols = result.Partitions
+            .Where(p => !p.DiskNumber.HasValue || !mappedNumbers.Contains(p.DiskNumber.Value))
+            .ToArray();
+        CompactOrphanSummaryText = orphanVols.Length == 0
+            ? string.Empty
+            : string.Join("  •  ", orphanVols.Select(p =>
+            {
+                var label = p.HasDriveLetter ? p.DriveLetter : (string.IsNullOrWhiteSpace(p.VolumeLabel) ? "Unlettered" : p.VolumeLabel);
+                var fs = string.IsNullOrWhiteSpace(p.FileSystem) ? "RAW" : p.FileSystem;
+                var size = StoragePartition.FormatSize(p.TotalSizeBytes);
+                return $"{label} ({fs}, {size})";
+            }));
 
         // Partitions KPI
         var partCount = result.Partitions.Count;
@@ -982,12 +1125,64 @@ public sealed class HomeViewModel : ObservableObject, INavigableViewModel
         OnPropertyChanged(nameof(SerialSubtext));
         OnPropertyChanged(nameof(HasSerialNumber));
         OnPropertyChanged(nameof(IsSecureBootEnabled));
+        OnPropertyChanged(nameof(IsSecureBootDisabled));
         OnPropertyChanged(nameof(HasSecureBootState));
         OnPropertyChanged(nameof(HasMemoryInfo));
+        OnPropertyChanged(nameof(CompactRamFreeHint));
+        OnPropertyChanged(nameof(HasCompactRamFreeHint));
+        OnPropertyChanged(nameof(CompactBiosFooterText));
+        OnPropertyChanged(nameof(HasCompactBiosFooter));
         OnPropertyChanged(nameof(SecureBootBadgeText));
         OnPropertyChanged(nameof(DataSourcesSummary));
         OnPropertyChanged(nameof(BiosReleaseAndEcText));
         OnPropertyChanged(nameof(BiosRomAndSmbiosText));
+    }
+
+    private static string BuildCompactDiskBreakdown(IReadOnlyList<StorageDisk> disks)
+    {
+        int hdd = 0, ssd = 0, nvme = 0, removable = 0, virt = 0, other = 0;
+
+        foreach (var d in disks)
+        {
+            if (d.MediaType == StorageMediaType.NvmeSsd || d.BusType == StorageBusType.Nvme)
+            {
+                nvme++;
+            }
+            else if (d.MediaType == StorageMediaType.Ssd)
+            {
+                ssd++;
+            }
+            else if (d.MediaType == StorageMediaType.Hdd)
+            {
+                hdd++;
+            }
+            else if (d.MediaType == StorageMediaType.Removable || d.IsRemovable)
+            {
+                removable++;
+            }
+            else if (d.MediaType == StorageMediaType.Virtual || d.BusType == StorageBusType.Virtual)
+            {
+                virt++;
+            }
+            else
+            {
+                other++;
+            }
+        }
+
+        var parts = new List<string>
+        {
+            $"{hdd} HDD",
+            $"{ssd} SSD",
+            $"{nvme} NVMe"
+        };
+
+        if (removable > 0) parts.Add($"{removable} Removable");
+        if (virt > 0) parts.Add($"{virt} Virtual");
+        if (other > 0) parts.Add($"{other} Other");
+
+        var noun = disks.Count == 1 ? "disk" : "disks";
+        return $"{disks.Count} {noun} : {string.Join(", ", parts)}";
     }
 
     private static string FormatShortPartitionName(StoragePartition part)
